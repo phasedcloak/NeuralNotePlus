@@ -7,6 +7,8 @@
 #include "cnn_test.h"
 #include "perf_test.h"
 #include "notes_test.h"
+#include "midi_writer_test.h"
+#include "lyric_transcriber_test.h"
 
 int main()
 {
@@ -23,6 +25,12 @@ int main()
 
     std::cout << std::endl << "NOTES TEST" << std::endl;
     result |= !notes_test();
+
+    std::cout << std::endl << "MIDI WRITER TEST" << std::endl;
+    result |= !midi_writer_test();
+
+    std::cout << std::endl << "LYRIC TRANSCRIBER TEST" << std::endl;
+    result |= !lyric_transcriber_test();
 
     return result;
 }
