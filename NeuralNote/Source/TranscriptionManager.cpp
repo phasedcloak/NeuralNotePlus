@@ -31,6 +31,7 @@ TranscriptionManager::TranscriptionManager(NeuralNoteAudioProcessor* inProcessor
     apvts.addParameterListener(ParameterHelpers::getIdStr(ParameterHelpers::EnableTimeQuantizationId), this);
     apvts.addParameterListener(ParameterHelpers::getIdStr(ParameterHelpers::TimeDivisionId), this);
     apvts.addParameterListener(ParameterHelpers::getIdStr(ParameterHelpers::QuantizationForceId), this);
+    apvts.addParameterListener(ParameterHelpers::getIdStr(ParameterHelpers::EnableLyricsId), this);
 
     startTimerHz(30);
 }
@@ -98,6 +99,24 @@ void TranscriptionManager::parameterChanged(const String& parameterID, float new
         } else if (parameterID == ParameterHelpers::getIdStr(ParameterHelpers::PitchBendModeId)) {
             mProcessor->getAPVTS().getRawParameterValue(parameterID)->store(newValue);
             mShouldRepaintPianoRoll = true;
+        }
+    }
+
+    if (parameterID == ParameterHelpers::getIdStr(ParameterHelpers::EnableLyricsId)) {
+        const bool enabled = newValue > 0.5f;
+        setLyricTranscriptionEnabled(enabled);
+
+        // If enabling after transcription already ran and audio is present, kick off lyric job now.
+        if (enabled && mProcessor->getState() == PopulatedAudioAndMidiRegions
+            && mProcessor->getSourceAudioManager()->getAudioBuffer().getNumSamples() > 0
+            && mThreadPool.getNumJobs() == 0)
+        {
+            mThreadPool.addJob([this]() {
+                mLyricTranscriber.transcribeAudio(
+                    mProcessor->getSourceAudioManager()->getAudioBuffer(),
+                    mProcessor->getSourceAudioManager()->getSampleRate());
+                mShouldUpdateLyrics = true;
+            });
         }
     }
 }

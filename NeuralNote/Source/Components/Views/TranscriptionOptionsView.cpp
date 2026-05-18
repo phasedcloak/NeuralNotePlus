@@ -32,6 +32,11 @@ TranscriptionOptionsView::TranscriptionOptionsView(NeuralNoteAudioProcessor& pro
         *mProcessor.getParams()[ParameterHelpers::PitchBendModeId], *mPitchBendDropDown);
 
     addAndMakeVisible(*mPitchBendDropDown);
+
+    mEnableLyricsToggle.setButtonText("");
+    mEnableLyricsAttachment = std::make_unique<juce::ButtonParameterAttachment>(
+        *mProcessor.getParams()[ParameterHelpers::EnableLyricsId], mEnableLyricsToggle);
+    addAndMakeVisible(mEnableLyricsToggle);
 }
 
 void TranscriptionOptionsView::resized()
@@ -42,6 +47,7 @@ void TranscriptionOptionsView::resized()
     mSplitSensitivity->setBounds(106, button_y_start, 66, 89);
     mMinNoteDuration->setBounds(193, button_y_start, 66, 89);
     mPitchBendDropDown->setBounds(100, 129 + LEFT_SECTIONS_TOP_PAD, 154, 17);
+    mEnableLyricsToggle.setBounds(100, 152 + LEFT_SECTIONS_TOP_PAD, 154, 14);
 }
 
 void TranscriptionOptionsView::paint(Graphics& g)
@@ -68,4 +74,6 @@ void TranscriptionOptionsView::paint(Graphics& g)
     g.setFont(UIDefines::LABEL_FONT());
     g.drawText(
         "PITCH BEND", juce::Rectangle<int>(19, mPitchBendDropDown->getY(), 67, 17), juce::Justification::centredLeft);
+    g.drawText(
+        "LYRICS", juce::Rectangle<int>(19, mEnableLyricsToggle.getY(), 81, 14), juce::Justification::centredLeft);
 }

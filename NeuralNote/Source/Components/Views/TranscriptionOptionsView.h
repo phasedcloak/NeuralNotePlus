@@ -32,6 +32,9 @@ private:
 
     std::unique_ptr<juce::ComboBox> mPitchBendDropDown;
     std::unique_ptr<juce::ComboBoxParameterAttachment> mPitchBendDropDownParameterAttachment;
+
+    juce::ToggleButton mEnableLyricsToggle;
+    std::unique_ptr<juce::ButtonParameterAttachment> mEnableLyricsAttachment;
 };
 
 #endif // TranscriptionOptionsView_h

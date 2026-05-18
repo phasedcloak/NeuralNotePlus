@@ -67,6 +67,24 @@ void PianoRoll::paint(Graphics& g)
             _drawBeatVerticalLines(g);
         }
 
+        // Draw lyric labels along top edge when lyrics are enabled
+        if (mProcessor->getParameterValue(ParameterHelpers::EnableLyricsId) > 0.5f) {
+            const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
+            if (!lyrics.empty()) {
+                g.setFont(juce::Font(10.0f));
+                for (const auto& lyric : lyrics) {
+                    const float x = _timeToPixel(static_cast<float>(lyric.startTime));
+                    if (x >= 0 && x < rect_width) {
+                        g.setColour(Colours::white.withAlpha(0.85f));
+                        g.drawText(juce::String(lyric.text),
+                                   juce::Rectangle<float>(x + 2.0f, 2.0f, 120.0f, 12.0f),
+                                   juce::Justification::centredLeft,
+                                   true);
+                    }
+                }
+            }
+        }
+
         // Draw notes
         for (auto& note_event: mProcessor->getTranscriptionManager()->getNoteEventVector()) {
             auto [note_y_start, note_height] = _getNoteHeightAndWidthPianoRoll(note_event.pitch);
