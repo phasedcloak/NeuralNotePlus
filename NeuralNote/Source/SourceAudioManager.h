@@ -118,12 +118,7 @@ private:
 
     NeuralNoteAudioProcessor* mProcessor;
 
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> mThreadedWriter;
-    juce::TimeSliceThread mWriterThread = juce::TimeSliceThread("Source Audio Writer Thread");
-
-    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> mThreadedWriterDown;
-    juce::TimeSliceThread mWriterThreadDown = juce::TimeSliceThread("Downsampled Source Audio Writer Thread");
-    CriticalSection mWriterLock;
+    // PR5: recordings are in-RAM only; ThreadedWriter + WAV roundtrip removed.
 
     Resampler mDownSampler = {};
 
@@ -135,7 +130,6 @@ private:
     const File mNeuralNoteDir =
         File::getSpecialLocation(File::SpecialLocationType::userApplicationDataDirectory).getChildFile("NeuralNote");
     File mSourceFile;
-    File mRecordedFileDown;
 
     juce::AudioBuffer<float> mSourceAudio;
     AudioBuffer<float> mDownsampledSourceAudio; // Always at basic pitch sample rate

@@ -128,6 +128,22 @@ file(GLOB RESOURCES_FILES ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData/*.json
 
 juce_add_binary_data(bin_data SOURCES ${RESOURCES_FILES})
 
+# PR5 §3.1: embed whisper model so LyricTranscriber can init from memory
+# instead of disk. Kept in a separate target to avoid bloating BasicPitchCNN
+# (which only needs UI resources). Uses a dedicated namespace to avoid the
+# default BinaryData:: name colliding with bin_data.
+set(WHISPER_MODEL_FILE "${CMAKE_CURRENT_LIST_DIR}/NeuralNote/Assets/models/ggml-base.bin")
+if (EXISTS "${WHISPER_MODEL_FILE}")
+    juce_add_binary_data(whisper_bin_data NAMESPACE WhisperBinary SOURCES "${WHISPER_MODEL_FILE}")
+    set(NN_HAS_EMBEDDED_WHISPER_MODEL ON)
+    message(STATUS "Embedding whisper model from ${WHISPER_MODEL_FILE}")
+else ()
+    set(NN_HAS_EMBEDDED_WHISPER_MODEL OFF)
+    message(WARNING "ggml-base.bin not found at ${WHISPER_MODEL_FILE}; "
+                    "LyricTranscriber will fall back to runtime file load. "
+                    "Run setup_dependencies.ps1 to enable embedded model.")
+endif ()
+
 add_library(BasicPitchCNN STATIC ${CMAKE_CURRENT_LIST_DIR}/Lib/Model/BasicPitchCNN.cpp)
 target_include_directories(BasicPitchCNN PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/RTNeural)
 if ((CMAKE_BUILD_TYPE STREQUAL "Debug") AND RTNeural_Release)
@@ -164,6 +180,13 @@ target_include_directories(${BaseTargetName} PRIVATE ${WHISPER_INCLUDE_DIR})
 
 # Link against the whisper target created by the subdirectory
 target_link_libraries(${BaseTargetName} PRIVATE whisper)
+
+if (NN_HAS_EMBEDDED_WHISPER_MODEL)
+    target_link_libraries(${BaseTargetName} PRIVATE whisper_bin_data)
+    target_compile_definitions(${BaseTargetName} PRIVATE NN_WHISPER_MODEL_EMBEDDED=1)
+else ()
+    target_compile_definitions(${BaseTargetName} PRIVATE NN_WHISPER_MODEL_EMBEDDED=0)
+endif ()
 
 target_compile_definitions(${BaseTargetName}
         PUBLIC

@@ -2,6 +2,18 @@
 #include "whisper.h"
 #include "AudioUtils.h"
 
+#ifndef NN_WHISPER_MODEL_EMBEDDED
+#define NN_WHISPER_MODEL_EMBEDDED 0
+#endif
+
+#if NN_WHISPER_MODEL_EMBEDDED
+namespace WhisperBinary
+{
+    extern const char* const ggmlbase_bin;
+    extern const int         ggmlbase_binSize;
+}
+#endif
+
 LyricTranscriber::LyricTranscriber()
     : mWhisperContext(nullptr)
     , mInitialized(false)
@@ -19,23 +31,34 @@ bool LyricTranscriber::initialize()
     if (mInitialized)
         return true;
 
-    // Resolve model path relative to the plugin binary so it works in any host.
-    // The build system copies model files next to the compiled binary via POST_BUILD.
+    auto cparams = whisper_context_default_params();
+
+#if NN_WHISPER_MODEL_EMBEDDED
+    // PR5 §3.1: load directly from the embedded binary; no disk roundtrip.
+    mWhisperContext = whisper_init_from_buffer_with_params(
+        const_cast<char*>(WhisperBinary::ggmlbase_bin),
+        static_cast<size_t>(WhisperBinary::ggmlbase_binSize),
+        cparams);
+    if (!mWhisperContext) {
+        DBG("LyricTranscriber: whisper_init_from_buffer_with_params failed");
+        return false;
+    }
+#else
+    // Fallback when the model could not be embedded at configure time.
     auto modelFile = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
                          .getParentDirectory()
                          .getChildFile("models")
                          .getChildFile("ggml-base.bin");
 
-    if (!modelFile.existsAsFile())
-    {
+    if (!modelFile.existsAsFile()) {
         DBG("LyricTranscriber: whisper model not found at " + modelFile.getFullPathName());
         return false;
     }
 
-    auto cparams = whisper_context_default_params();
     mWhisperContext = whisper_init_from_file_with_params(modelFile.getFullPathName().toRawUTF8(), cparams);
     if (!mWhisperContext)
         return false;
+#endif
 
     mInitialized = true;
     return true;
