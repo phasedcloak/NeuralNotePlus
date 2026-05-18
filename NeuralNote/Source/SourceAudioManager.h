@@ -2,8 +2,7 @@
 // Created by Damien Ronssin on 19.06.23.
 //
 
-#ifndef SourceAudioManager_h
-#define SourceAudioManager_h
+#pragma once
 
 #include <JuceHeader.h>
 #include "BasicPitchConstants.h"
@@ -16,21 +15,20 @@ class SourceAudioManager : public ValueTree::Listener
 {
 public:
     explicit SourceAudioManager(NeuralNoteAudioProcessor* inProcessor);
-
-    ~SourceAudioManager() override;
+    ~SourceAudioManager();
 
     /**
      * PrepareToPlay
      * @param inSampleRate Audio sample rate
      * @param inSamplesPerBlock Number of samples per block
      */
-    void prepareToPlay(double inSampleRate, int inSamplesPerBlock);
+    void prepareToPlay(int samplesPerBlockExpected, double sampleRate);
 
     /**
      * Function to call in NeuralNote audio processor. Will handle recording if needed.
      * @param inBuffer Input audio buffer
      */
-    void processBlock(const AudioBuffer<float>& inBuffer);
+    void processBlock(juce::AudioBuffer<float>& buffer);
 
     /**
      * Function to call when start record button is clicked.
@@ -80,7 +78,7 @@ public:
      * Note that if recording is ongoing, those sample are not yet available in buffers returned by getDownsampledSourceAudioForTranscription() and getSourceAudioForPlayback().
      * @return Number of source audio samples already recorded or loaded at basic pitch sample rate.
      */
-    int getNumSamplesDownAcquired() const;
+    int getNumSamplesDownAcquired() const { return mNumSamplesDownAcquired; }
 
     /**
      * Same as getNumSamplesDownAcquired() but in seconds instead of number of samples.
@@ -92,6 +90,26 @@ public:
      * @return Pointer to source audio thumbnail
      */
     AudioThumbnail* getAudioThumbnail();
+
+    /**
+     * Get the current audio buffer
+     * @return Reference to the audio buffer
+     */
+    const juce::AudioBuffer<float>& getAudioBuffer() const { return mSourceAudio; }
+
+    /**
+     * Get the current sample rate
+     * @return Current sample rate
+     */
+    double getSampleRate() const { return mSampleRate; }
+
+    /**
+     * Get the downsampled audio buffer for transcription
+     * @return Reference to the downsampled audio buffer
+     */
+    const AudioBuffer<float>& getDownsampledSourceAudioForTranscription() const { return mDownsampledSourceAudio; }
+
+    void releaseResources();
 
 private:
     void valueTreePropertyChanged(ValueTree& treeWhosePropertyHasChanged, const Identifier& property) override;
@@ -119,7 +137,7 @@ private:
     File mSourceFile;
     File mRecordedFileDown;
 
-    AudioBuffer<float> mSourceAudio;
+    juce::AudioBuffer<float> mSourceAudio;
     AudioBuffer<float> mDownsampledSourceAudio; // Always at basic pitch sample rate
 
     // Sample rate for mSourceAudio buffer
@@ -139,6 +157,7 @@ private:
     AudioBuffer<float> mInternalDownsampledBuffer;
 
     std::atomic<bool> mIsRecording = false;
-};
 
-#endif // SourceAudioManager_h
+    int mSamplesPerBlockExpected = 0;
+    int mNumSamplesDownAcquired = 0;
+};

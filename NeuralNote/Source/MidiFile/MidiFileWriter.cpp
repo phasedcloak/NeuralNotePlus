@@ -3,99 +3,66 @@
 //
 
 #include "MidiFileWriter.h"
+#include "LyricTranscriber.h"
+#include <cmath>
 
 bool MidiFileWriter::writeMidiFile(const std::vector<Notes::Event>& inNoteEvents,
                                    const File& fileToUse,
                                    const TimeQuantizeOptions::TimeQuantizeInfo& inInfo,
                                    double inExportBpm,
-                                   PitchBendModes inPitchBendMode) const
+                                   PitchBendModes inPitchBendMode,
+                                   const std::vector<LyricTranscriber::LyricEvent>& inLyrics) const
 {
-    // Compute offset to start at beginning of the previous bar
-    const double start_offset = - inInfo.getStartLastBarSec();
-    jassert(start_offset >= 0.0);
+    MidiFile midiFile;
+    midiFile.setTicksPerQuarterNote(mTicksPerQuarterNote);
 
-    MidiMessageSequence message_sequence;
+    // --- Track 0: tempo + lyrics (many DAWs expect lyrics on a dedicated track) ---
+    MidiMessageSequence tempoAndLyricsTrack;
 
-    // Set tempo
-    auto tempo_meta_event =
-        MidiMessage::tempoMetaEvent(static_cast<int>(std::round(_BPMToMicrosecondsPerQuarterNote(inExportBpm))));
-    tempo_meta_event.setTimeStamp(0.0);
-    message_sequence.addEvent(tempo_meta_event);
+    tempoAndLyricsTrack.addEvent(
+        MidiMessage::tempoMetaEvent(static_cast<int>(_BPMToMicrosecondsPerQuarterNote(inExportBpm))), 0);
 
-    // Set time signature
-    auto time_signature_meta_event =
-        MidiMessage::timeSignatureMetaEvent(inInfo.timeSignatureNum, inInfo.timeSignatureDenom);
-    time_signature_meta_event.setTimeStamp(0.0);
-    message_sequence.addEvent(time_signature_meta_event);
-
-    float prev_pitch_bend_semitone = 0.0f;
-
-    // Add note events
-    for (auto& note: inNoteEvents) {
-        auto note_on = MidiMessage::noteOn(1, note.pitch, static_cast<float>(note.amplitude));
-        note_on.setTimeStamp((note.startTime + start_offset) * inExportBpm / 60.0 * mTicksPerQuarterNote);
-
-        auto note_off = MidiMessage::noteOff(1, note.pitch);
-        note_off.setTimeStamp((note.endTime + start_offset) * inExportBpm / 60.0 * mTicksPerQuarterNote);
-
-        message_sequence.addEvent(note_on);
-
-        // Add pitch bend event
-        if (inPitchBendMode == SinglePitchBend) {
-            for (size_t i = 0; i < note.bends.size(); i++) {
-                prev_pitch_bend_semitone = static_cast<float>(note.bends[i]) / 3.0f;
-                auto pitch_wheel_pos = MidiMessage::pitchbendToPitchwheelPos(prev_pitch_bend_semitone, 4.0f);
-                auto pitch_wheel_event = MidiMessage::pitchWheel(1, pitch_wheel_pos);
-                pitch_wheel_event.setTimeStamp((note.startTime + start_offset + i * FFT_HOP / BASIC_PITCH_SAMPLE_RATE)
-                                               * inExportBpm / 60.0 * mTicksPerQuarterNote);
-                message_sequence.addEvent(pitch_wheel_event);
-            }
-
-            if (note.bends.empty() && prev_pitch_bend_semitone != 0) {
-                prev_pitch_bend_semitone = 0.0f;
-                auto pitch_wheel_pos = MidiMessage::pitchbendToPitchwheelPos(0.0f, 4.0f);
-                auto pitch_wheel_event = MidiMessage::pitchWheel(1, pitch_wheel_pos);
-                pitch_wheel_event.setTimeStamp((note.startTime + start_offset) * inExportBpm / 60.0
-                                               * mTicksPerQuarterNote);
-                message_sequence.addEvent(pitch_wheel_event);
-            }
-        }
-
-        message_sequence.addEvent(note_off);
-        message_sequence.updateMatchedPairs();
+    for (const auto& lyric : inLyrics)
+    {
+        int tick = _secondsToTicks(lyric.startTime, inExportBpm, mTicksPerQuarterNote);
+        tempoAndLyricsTrack.addEvent(MidiMessage::textMetaEvent(5, lyric.text), tick);
     }
 
-    message_sequence.sort();
-    message_sequence.updateMatchedPairs();
+    tempoAndLyricsTrack.updateMatchedPairs();
+    midiFile.addTrack(tempoAndLyricsTrack);
 
-    DBG("Length of note vector: " << inNoteEvents.size());
-    DBG("NumEvents in message sequence:" << message_sequence.getNumEvents());
+    // --- Track 1: notes ---
+    MidiMessageSequence noteTrack;
 
-    // Write midi file
-    MidiFile midi_file;
+    for (const auto& event : inNoteEvents)
+    {
+        int startTick = _secondsToTicks(event.startTime, inExportBpm, mTicksPerQuarterNote);
+        int endTick   = _secondsToTicks(event.endTime,   inExportBpm, mTicksPerQuarterNote);
 
-    midi_file.setTicksPerQuarterNote(mTicksPerQuarterNote);
+        // amplitude is 0.0–1.0; scale to MIDI velocity 1–127.
+        auto velocity = static_cast<uint8>(juce::jlimit(1, 127, (int)(event.amplitude * 127.0)));
 
-    midi_file.addTrack(message_sequence);
+        noteTrack.addEvent(MidiMessage::noteOn (1, event.pitch, velocity),      startTick);
+        noteTrack.addEvent(MidiMessage::noteOff(1, event.pitch, (uint8_t) 0),   endTick);
+    }
 
-    FileOutputStream output_stream(fileToUse);
+    noteTrack.updateMatchedPairs();
+    midiFile.addTrack(noteTrack);
 
-    if (!output_stream.openedOk())
+    FileOutputStream outputStream(fileToUse);
+    if (!outputStream.openedOk())
         return false;
 
-    output_stream.setPosition(0);
-
-    bool success = midi_file.writeTo(output_stream);
-
-    return success;
+    return midiFile.writeTo(outputStream);
 }
 
 double MidiFileWriter::_BPMToMicrosecondsPerQuarterNote(double inTempoBPM)
 {
-    // Beats per second
-    double bps = inTempoBPM / 60.0;
-    // Seconds per beat
-    double spb = 1 / bps;
-    // Microseconds per beat
-    return 1.0e6 * spb;
+    return 60000000.0 / inTempoBPM;
+}
+
+int MidiFileWriter::_secondsToTicks(double inSeconds, double inBpm, int inTicksPerQuarterNote)
+{
+    double quarterNotes = inSeconds * (inBpm / 60.0);
+    return static_cast<int>(std::round(quarterNotes * inTicksPerQuarterNote));
 }

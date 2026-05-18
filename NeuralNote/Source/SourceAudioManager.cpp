@@ -12,68 +12,71 @@ SourceAudioManager::SourceAudioManager(NeuralNoteAudioProcessor* inProcessor)
     , mThumbnailCache(1)
     , mThumbnail(mSourceSamplesPerThumbnailSample, mThumbnailFormatManager, mThumbnailCache)
 {
-    mProcessor->addListenerToStateValueTree(this);
-    jassert(mProcessor->getValueTree().hasProperty(NnId::SourceAudioNativeSrPathId));
+    mThumbnailFormatManager.registerBasicFormats();
 }
 
 SourceAudioManager::~SourceAudioManager()
 {
-    mProcessor->removeListenerFromStateValueTree(this);
 }
 
-void SourceAudioManager::prepareToPlay(double inSampleRate, int inSamplesPerBlock)
+void SourceAudioManager::prepareToPlay(int samplesPerBlockExpected, double sampleRate)
 {
-    if (mIsRecording.load()) {
-        stopRecording();
-    }
+    mSamplesPerBlockExpected = samplesPerBlockExpected;
+    mSampleRate = sampleRate;
+    mSourceAudio.clear();
+    mNumSamplesDownAcquired = 0;
 
-    mSampleRate = inSampleRate;
-    mInternalMonoBuffer.setSize(1, inSamplesPerBlock);
-    mDownSampler.prepareToPlay(inSampleRate, inSamplesPerBlock, BASIC_PITCH_SAMPLE_RATE);
-    mInternalDownsampledBuffer.setSize(
-        1, static_cast<int>(std::ceil(BASIC_PITCH_SAMPLE_RATE / inSampleRate * inSamplesPerBlock)) + 5);
-
-    auto state = mProcessor->getState();
-    if ((state == PopulatedAudioAndMidiRegions || state == Processing) && mSampleRate != mSourceAudioSampleRate) {
-        AudioBuffer<float> tmp_buffer;
-        AudioUtils::resampleBuffer(mSourceAudio, tmp_buffer, mSourceAudioSampleRate, mSampleRate);
-        mSourceAudio = std::move(tmp_buffer);
-        mSourceAudioSampleRate = mSampleRate;
-    }
+    // Prepare downsampler used during recording (host SR → BasicPitch SR).
+    // Use 4× block size as headroom for worst-case block size variation.
+    mDownSampler.prepareToPlay(sampleRate, samplesPerBlockExpected * 4, BASIC_PITCH_SAMPLE_RATE);
 }
 
-void SourceAudioManager::processBlock(const AudioBuffer<float>& inBuffer)
+void SourceAudioManager::releaseResources()
 {
-    if (mIsRecording) {
-        ScopedLock sl(mWriterLock);
+    mSourceAudio.clear();
+    mNumSamplesDownAcquired = 0;
+}
 
-        // Write incoming audio to file at native sample rate
-        bool result = mThreadedWriter->write(inBuffer.getArrayOfReadPointers(), inBuffer.getNumSamples());
-        jassertquiet(result);
-        mNumSamplesAcquired += inBuffer.getNumSamples();
-        mDuration = static_cast<double>(mNumSamplesAcquiredDown) / BASIC_PITCH_SAMPLE_RATE;
+void SourceAudioManager::processBlock(juce::AudioBuffer<float>& buffer)
+{
+    ScopedLock sl(mWriterLock);
 
-        // Downmix to mono
-        mInternalMonoBuffer.copyFrom(0, 0, inBuffer, 0, 0, inBuffer.getNumSamples());
-        for (int ch = 1; ch < inBuffer.getNumChannels(); ch++) {
-            mInternalMonoBuffer.addFrom(0, 0, inBuffer, ch, 0, inBuffer.getNumSamples());
-        }
+    if (!mIsRecording.load() || buffer.getNumSamples() == 0)
+        return;
 
-        mInternalMonoBuffer.applyGain(1.0f / static_cast<float>(inBuffer.getNumChannels()));
+    // Write at native SR for playback.
+    if (mThreadedWriter != nullptr)
+        mThreadedWriter->write(buffer.getArrayOfReadPointers(), buffer.getNumSamples());
 
-        // Downsample to basic pitch sample rate
-        int num_samples_down = mDownSampler.processBlock(mInternalMonoBuffer.getReadPointer(0),
-                                                         mInternalDownsampledBuffer.getWritePointer(0),
-                                                         inBuffer.getNumSamples());
-        jassert(num_samples_down <= mInternalDownsampledBuffer.getNumSamples());
+    // Mix to mono, downsample to BasicPitch SR, write for transcription.
+    if (mThreadedWriterDown != nullptr)
+    {
+        mInternalMonoBuffer.setSize(1, buffer.getNumSamples(), false, false, true);
+        mInternalMonoBuffer.clear();
 
-        // Write downsampled audio to file at downsampled sample rate
-        bool result_down =
-            mThreadedWriterDown->write(mInternalDownsampledBuffer.getArrayOfReadPointers(), num_samples_down);
-        jassertquiet(result_down);
+        const int numCh = juce::jmin(buffer.getNumChannels(), 2);
+        for (int ch = 0; ch < numCh; ++ch)
+            mInternalMonoBuffer.addFrom(0, 0, buffer, ch, 0, buffer.getNumSamples(),
+                                        1.0f / numCh);
 
-        mNumSamplesAcquiredDown += num_samples_down;
+        const int numOutExpected =
+            mDownSampler.getNumOutSamplesOnNextProcessBlock(buffer.getNumSamples());
+        mInternalDownsampledBuffer.setSize(1, juce::jmax(1, numOutExpected), false, false, true);
+
+        const int numOut = mDownSampler.processBlock(
+            mInternalMonoBuffer.getReadPointer(0),
+            mInternalDownsampledBuffer.getWritePointer(0),
+            buffer.getNumSamples());
+
+        if (numOut > 0)
+            mThreadedWriterDown->write(
+                mInternalDownsampledBuffer.getArrayOfReadPointers(), numOut);
+
+        mNumSamplesAcquiredDown += static_cast<unsigned long long>(numOut);
+        mNumSamplesDownAcquired  = static_cast<int>(mNumSamplesAcquiredDown);
     }
+
+    mNumSamplesAcquired += static_cast<unsigned long long>(buffer.getNumSamples());
 }
 
 void SourceAudioManager::startRecording()
@@ -147,8 +150,9 @@ void SourceAudioManager::startRecording()
 
     mThreadedWriterDown->setDataReceiver(&mThumbnail);
 
-    mNumSamplesAcquired = 0;
+    mNumSamplesAcquired     = 0;
     mNumSamplesAcquiredDown = 0;
+    mNumSamplesDownAcquired = 0;
 
     mIsRecording.store(true);
     mProcessor->setStateToRecording();
@@ -190,6 +194,9 @@ void SourceAudioManager::stopRecording()
         return;
     }
 
+    // Sync the int accessor used by launchTranscribeJob.
+    mNumSamplesDownAcquired = mDownsampledSourceAudio.getNumSamples();
+
     auto& tree = mProcessor->getValueTree();
     tree.setPropertyExcludingListener(this, NnId::SourceAudioNativeSrPathId, mSourceFile.getFullPathName(), nullptr);
 
@@ -223,8 +230,9 @@ bool SourceAudioManager::onFileDrop(const File& inFile)
             mSourceAudioSampleRate = mSampleRate;
         }
 
-        mNumSamplesAcquiredDown = mDownsampledSourceAudio.getNumSamples();
-        mNumSamplesAcquired = mSourceAudio.getNumSamples();
+        mNumSamplesAcquiredDown = static_cast<unsigned long long>(mDownsampledSourceAudio.getNumSamples());
+        mNumSamplesDownAcquired = mDownsampledSourceAudio.getNumSamples();
+        mNumSamplesAcquired     = static_cast<unsigned long long>(mSourceAudio.getNumSamples());
         mDuration = static_cast<double>(mNumSamplesAcquiredDown) / BASIC_PITCH_SAMPLE_RATE;
 
         mDroppedFilename = inFile.getFileNameWithoutExtension();
@@ -281,11 +289,6 @@ AudioBuffer<float>& SourceAudioManager::getSourceAudioForPlayback()
 String SourceAudioManager::getDroppedFilename() const
 {
     return mDroppedFilename;
-}
-
-int SourceAudioManager::getNumSamplesDownAcquired() const
-{
-    return static_cast<int>(mNumSamplesAcquiredDown);
 }
 
 double SourceAudioManager::getAudioSampleDuration() const

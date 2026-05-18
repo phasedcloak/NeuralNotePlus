@@ -9,6 +9,7 @@
 #include "BasicPitch.h"
 #include "NoteOptions.h"
 #include "TimeQuantizeOptions.h"
+#include "LyricTranscriber.h"
 
 class NeuralNoteAudioProcessor;
 class NeuralNoteMainView;
@@ -41,6 +42,10 @@ public:
 
     void clear();
 
+    std::vector<LyricTranscriber::LyricEvent> getLyrics() const;
+    bool isLyricTranscriptionEnabled() const;
+    void setLyricTranscriptionEnabled(bool enabled);
+
 private:
     void _runModel();
 
@@ -65,6 +70,10 @@ private:
 
     ThreadPool mThreadPool;
     std::function<void()> mJobLambda;
+
+    LyricTranscriber mLyricTranscriber;
+    std::atomic<bool> mLyricTranscriptionEnabled = false;
+    std::atomic<bool> mShouldUpdateLyrics = false;
 };
 
 #endif //TranscriptionManager_h

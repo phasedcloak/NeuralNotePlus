@@ -10,6 +10,7 @@ TranscriptionManager::TranscriptionManager(NeuralNoteAudioProcessor* inProcessor
     : mProcessor(inProcessor)
     , mTimeQuantizeOptions(inProcessor)
     , mThreadPool(1)
+    , mLyricTranscriptionEnabled(false)
 {
     mJobLambda = [this] { _runModel(); };
 
@@ -51,8 +52,12 @@ void TranscriptionManager::timerCallback()
         _repaintPianoRoll();
     } else if (mShouldRepaintPianoRoll) {
         _repaintPianoRoll();
+    } else if (mShouldUpdateLyrics) {
+        mShouldUpdateLyrics = false;
+        _repaintPianoRoll();
     }
 }
+
 void TranscriptionManager::prepareToPlay(double inSampleRate)
 {
     mTimeQuantizeOptions.prepareToPlay(inSampleRate);
@@ -131,6 +136,21 @@ void TranscriptionManager::_runModel()
     mProcessor->getPlayer()->getSynthController()->setNewMidiEventsVectorToUse(single_events);
 
     mProcessor->setStateToPopulatedAudioAndMidiRegions();
+
+    // Run lyric transcription if enabled
+    if (mLyricTranscriptionEnabled)
+    {
+        mThreadPool.addJob([this]() {
+            if (mProcessor->getSourceAudioManager()->getAudioBuffer().getNumSamples() > 0)
+            {
+                mLyricTranscriber.transcribeAudio(
+                    mProcessor->getSourceAudioManager()->getAudioBuffer(),
+                    mProcessor->getSourceAudioManager()->getSampleRate()
+                );
+                mShouldUpdateLyrics = true;
+            }
+        });
+    }
 }
 
 void TranscriptionManager::_updateTranscription()
@@ -209,6 +229,7 @@ void TranscriptionManager::clear()
     mShouldUpdatePostProcessing = false;
     mPostProcessedNotes.clear();
     mTimeQuantizeOptions.clear();
+    mLyricTranscriber.clear();
 }
 
 void TranscriptionManager::launchTranscribeJob()
@@ -237,4 +258,19 @@ void TranscriptionManager::_repaintPianoRoll()
     }
 
     mShouldRepaintPianoRoll = false;
+}
+
+std::vector<LyricTranscriber::LyricEvent> TranscriptionManager::getLyrics() const
+{
+    return mLyricTranscriber.getLyrics();
+}
+
+bool TranscriptionManager::isLyricTranscriptionEnabled() const
+{
+    return mLyricTranscriptionEnabled;
+}
+
+void TranscriptionManager::setLyricTranscriptionEnabled(bool enabled)
+{
+    mLyricTranscriptionEnabled = enabled;
 }

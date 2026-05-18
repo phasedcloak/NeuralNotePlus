@@ -10,6 +10,7 @@
 #include "BasicPitchConstants.h"
 #include "Notes.h"
 #include "TimeQuantizeOptions.h"
+#include "LyricTranscriber.h"
 
 class MidiFileWriter
 {
@@ -18,10 +19,12 @@ public:
                        const File& fileToUse,
                        const TimeQuantizeOptions::TimeQuantizeInfo& inInfo,
                        double inExportBpm,
-                       PitchBendModes inPitchBendMode) const;
+                       PitchBendModes inPitchBendMode,
+                       const std::vector<LyricTranscriber::LyricEvent>& inLyrics = {}) const;
 
 private:
     static double _BPMToMicrosecondsPerQuarterNote(double inTempoBPM);
+    static int _secondsToTicks(double inSeconds, double inBpm, int inTicksPerQuarterNote);
 
     const int mTicksPerQuarterNote = 960;
 };

@@ -13,7 +13,10 @@ Features::Features()
     mSessionOptions.SetInterOpNumThreads(1);
     mSessionOptions.SetIntraOpNumThreads(1);
 
-    mSession = Ort::Session(mEnv, BinaryData::features_model_ort, BinaryData::features_model_ortSize, mSessionOptions);
+    // Load the ONNX model
+    std::string modelPath = "features_model.onnx";
+    std::wstring wModelPath(modelPath.begin(), modelPath.end());
+    mSession = Ort::Session(mEnv, wModelPath.c_str(), mSessionOptions);
 }
 
 const float* Features::computeFeatures(float* inAudio, size_t inNumSamples, size_t& outNumFrames)

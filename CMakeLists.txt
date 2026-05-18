@@ -5,11 +5,11 @@ project(NeuralNotePlugin VERSION 1.1.0)
 set(CMAKE_CXX_STANDARD 17)
 enable_language(CXX)
 
-#Compile commands, useful for some IDEs like VS-Code
+# Compile commands, useful for some IDEs like VS-Code
 set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
 
-#Minimum MacOS target, set globally
+# Minimum MacOS target, set globally
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.11" CACHE STRING "Minimum OS X deployment version" FORCE)
 
 option(UniversalBinary "Build universal binary for mac" OFF)
@@ -21,11 +21,13 @@ if (UniversalBinary)
     message(STATUS "Building Universal Binary")
 endif ()
 
-#static linking in Windows
+# static linking in Windows
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(ThirdParty/JUCE)
 add_subdirectory(ThirdParty/RTNeural)
+add_subdirectory(ThirdParty/whisper.cpp)
+# add_subdirectory(ThirdParty/onnxruntime)
 
 set(BaseTargetName NeuralNote)
 
@@ -35,6 +37,11 @@ if (APPLE)
 else ()
     set(COPY_PLUGIN_AFTER_BUILD FALSE)
 endif ()
+
+# Build VST3 helper tool
+if(NOT TARGET juce_vst3_helper)
+    _juce_add_vst3_manifest_helper_target()
+endif()
 
 juce_add_plugin("${BaseTargetName}"
         # VERSION ...                               # Set this if the plugin version is different to the project version
@@ -54,7 +61,21 @@ juce_add_plugin("${BaseTargetName}"
         PLUGIN_MANUFACTURER_CODE DrAu
         PLUGIN_CODE NRNT
         FORMATS AU VST3 Standalone
-        PRODUCT_NAME "NeuralNote")
+        PRODUCT_NAME "NeuralNote"
+        SHARED_CODE TRUE)
+
+# Add stack protection and increase stack size
+if(MSVC)
+    target_compile_options(${BaseTargetName} PRIVATE 
+        /GS     # Buffer Security Check
+    )
+endif()
+
+if(WIN32)
+    set_target_properties(${BaseTargetName}_Standalone PROPERTIES
+        LINK_FLAGS "/STACK:10000000"
+    )
+endif()
 
 juce_generate_juce_header(${BaseTargetName})
 
@@ -86,7 +107,7 @@ foreach (dir ${source_dirs})
     ENDIF ()
 endforeach ()
 
-#Binary data
+# Binary data
 file(GLOB RESOURCES_FILES ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData/*.json
         ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData/*.ort
         ${CMAKE_CURRENT_LIST_DIR}/NeuralNote/Assets/*.ttf
@@ -106,39 +127,37 @@ if ((CMAKE_BUILD_TYPE STREQUAL "Debug") AND RTNeural_Release)
 endif ()
 target_link_libraries(BasicPitchCNN PUBLIC RTNeural bin_data)
 
-target_include_directories(${BaseTargetName} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ONNXRuntime/${ONNXRUNTIME_DIRNAME}/include)
-target_include_directories(${BaseTargetName} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/minimp3)
+# ONNX Runtime configuration
+set(ONNXRUNTIME_ROOT "${CMAKE_CURRENT_LIST_DIR}/ThirdParty/onnxruntime")
+set(ONNXRUNTIME_INCLUDE_DIR "${ONNXRUNTIME_ROOT}/include")
+set(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_ROOT}/lib")
+
+# Add ONNX Runtime include directories
+target_include_directories(${BaseTargetName} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
+
+# Configure ONNX Runtime libraries
+add_library(onnxruntime SHARED IMPORTED)
+set_target_properties(onnxruntime PROPERTIES
+    IMPORTED_LOCATION "${ONNXRUNTIME_LIB_DIR}/onnxruntime.dll"
+    IMPORTED_IMPLIB "${ONNXRUNTIME_LIB_DIR}/onnxruntime.lib"
+    INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+)
+
+# Whisper configuration
+set(WHISPER_ROOT "${CMAKE_CURRENT_LIST_DIR}/ThirdParty/whisper.cpp")
+set(WHISPER_INCLUDE_DIR "${WHISPER_ROOT}/include")
+
+# Add Whisper include directories
+target_include_directories(${BaseTargetName} PRIVATE ${WHISPER_INCLUDE_DIR})
+
+# Link against the whisper target created by the subdirectory
+target_link_libraries(${BaseTargetName} PRIVATE whisper)
 
 target_compile_definitions(${BaseTargetName}
         PUBLIC
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
         JUCE_VST3_CAN_REPLACE_VST2=0)
-
-add_library(onnxruntime STATIC IMPORTED)
-
-if (APPLE)
-    set_property(TARGET onnxruntime PROPERTY IMPORTED_LOCATION ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/onnxruntime/lib/libonnxruntime.a)
-
-elseif (WIN32)
-    set_property(TARGET onnxruntime APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)
-
-    set_target_properties(onnxruntime PROPERTIES
-            IMPORTED_LINK_INTERFACE_LANGUAGES_RELEASE "CXX"
-            IMPORTED_LOCATION_RELEASE "${CMAKE_CURRENT_LIST_DIR}/ThirdParty/onnxruntime/lib/onnxruntime.lib"
-    )
-    set_target_properties(onnxruntime PROPERTIES
-            MAP_IMPORTED_CONFIG_DEBUG Release
-            MAP_IMPORTED_CONFIG_MINSIZEREL Release
-            MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
-    )
-elseif (UNIX)
-    set_property(TARGET onnxruntime PROPERTY IMPORTED_LOCATION ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/onnxruntime/lib/libonnxruntime.a)
-endif ()
-
-
-target_include_directories("${BaseTargetName}" PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/onnxruntime/include)
-
 
 target_link_libraries(${BaseTargetName}
         PRIVATE
@@ -169,4 +188,54 @@ if (WIN32)
     target_compile_definitions(${BaseTargetName} PUBLIC JUCE_ASIO=1)
     target_include_directories(${BaseTargetName} PRIVATE ThirdParty/ASIO/common)
 endif ()
+
+# Copy model files to output directory
+add_custom_command(TARGET ${BaseTargetName} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData
+    $<TARGET_FILE_DIR:${BaseTargetName}>/models
+)
+
+# Copy dependencies to Standalone directory
+if(WIN32)
+    add_custom_command(TARGET ${BaseTargetName}_Standalone POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:whisper>
+            $<TARGET_FILE:ggml>
+            $<TARGET_FILE:ggml-base>
+            $<TARGET_FILE:ggml-cpu>
+            $<TARGET_FILE:onnxruntime>
+            $<TARGET_FILE_DIR:${BaseTargetName}_Standalone>
+    )
+endif()
+
+# Copy dependencies to VST3 bundle
+if(WIN32)
+    add_custom_command(TARGET ${BaseTargetName}_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:whisper>
+            $<TARGET_FILE:ggml>
+            $<TARGET_FILE:ggml-base>
+            $<TARGET_FILE:ggml-cpu>
+            $<TARGET_FILE:onnxruntime>
+            $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            $<TARGET_FILE:${BaseTargetName}_VST3>
+            $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
+    )
+
+    # Create Resources directory and moduleinfo.json
+    add_custom_command(TARGET ${BaseTargetName}_VST3 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Resources
+        COMMAND $<TARGET_FILE:juce_vst3_helper> 
+            -create 
+            -version 1.1.0 
+            -path $<TARGET_FILE_DIR:${BaseTargetName}_VST3> 
+            -output $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Resources/moduleinfo.json
+    )
+endif()
+
+# Add minimp3 include directory
+target_include_directories(${BaseTargetName} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/ThirdParty/minimp3)
 
