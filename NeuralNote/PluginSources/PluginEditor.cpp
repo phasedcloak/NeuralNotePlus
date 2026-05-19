@@ -3,6 +3,9 @@
 
 NeuralNoteEditor::NeuralNoteEditor(NeuralNoteAudioProcessor& p)
     : AudioProcessorEditor(&p)
+#if JucePlugin_Enable_ARA
+    , AudioProcessorEditorARAExtension(&p)
+#endif
 {
     mMainView = std::make_unique<NeuralNoteMainView>(p);
 

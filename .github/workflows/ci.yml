@@ -30,6 +30,9 @@ jobs:
             NeuralNote/Assets/models
           key: ${{ runner.os }}-deps-v1-${{ hashFiles('setup_dependencies.ps1') }}
 
+      - name: Initialise ARA SDK submodule
+        run: git submodule update --init --recursive ThirdParty/ARA_SDK
+
       - name: Setup dependencies (Windows)
         if: matrix.os == 'windows-latest'
         shell: pwsh

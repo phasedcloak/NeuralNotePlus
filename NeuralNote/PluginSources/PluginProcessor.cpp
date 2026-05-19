@@ -27,6 +27,10 @@ NeuralNoteAudioProcessor::~NeuralNoteAudioProcessor()
 
 void NeuralNoteAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+#if JucePlugin_Enable_ARA
+    prepareToPlayForARA (sampleRate, samplesPerBlock, getTotalNumInputChannels(),
+                         getProcessingPrecision());
+#endif
     mSourceAudioManager->prepareToPlay(sampleRate, samplesPerBlock);
     mTranscriptionManager->prepareToPlay(sampleRate);
     mPlayer->prepareToPlay(sampleRate, samplesPerBlock);
@@ -34,6 +38,17 @@ void NeuralNoteAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
 
 void NeuralNoteAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
 {
+#if JucePlugin_Enable_ARA
+    // In ARA mode the playback renderer owns audio rendering; skip normal recording.
+    if (processBlockForARA (buffer, isNonRealtime() ? juce::AudioProcessor::Realtime::no
+                                                     : juce::AudioProcessor::Realtime::yes,
+                             getPlayHead()))
+    {
+        mTranscriptionManager->processBlock(buffer.getNumSamples());
+        mPlayer->processBlock(buffer, midiMessages);
+        return;
+    }
+#endif
     mSourceAudioManager->processBlock(buffer);
     mTranscriptionManager->processBlock(buffer.getNumSamples());
 
@@ -44,6 +59,13 @@ void NeuralNoteAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuff
     }
 
     mPlayer->processBlock(buffer, midiMessages);
+}
+
+void NeuralNoteAudioProcessor::releaseResources()
+{
+#if JucePlugin_Enable_ARA
+    releaseResourcesForARA();
+#endif
 }
 
 AudioProcessorEditor* NeuralNoteAudioProcessor::createEditor()

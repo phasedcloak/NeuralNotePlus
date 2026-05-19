@@ -5,6 +5,9 @@
 #include "NeuralNoteLNF.h"
 
 class NeuralNoteEditor : public juce::AudioProcessorEditor
+#if JucePlugin_Enable_ARA
+                       , public juce::AudioProcessorEditorARAExtension
+#endif
 {
 public:
     explicit NeuralNoteEditor(NeuralNoteAudioProcessor&);

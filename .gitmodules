@@ -7,3 +7,7 @@
 [submodule "ThirdParty/whisper.cpp"]
 	path = ThirdParty/whisper.cpp
 	url = https://github.com/ggerganov/whisper.cpp.git
+[submodule "ThirdParty/ARA_SDK"]
+	path = ThirdParty/ARA_SDK
+	url = https://github.com/Celemony/ARA_SDK.git
+	branch = releases/2.2.0

@@ -39,6 +39,21 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_subdirectory(ThirdParty/JUCE)
 add_subdirectory(ThirdParty/RTNeural)
 add_subdirectory(ThirdParty/whisper.cpp)
+
+# ARA SDK — optional. Set path so JUCE can enable ARA features.
+# Run setup_dependencies.ps1 (or git submodule update --init ThirdParty/ARA_SDK)
+# to populate the directory before configuring with ARA enabled.
+set(ARA_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/ThirdParty/ARA_SDK")
+if (EXISTS "${ARA_SDK_PATH}/ARA_Library")
+    juce_set_ara_sdk_path("${ARA_SDK_PATH}")
+    set(NN_HAS_ARA_SDK ON)
+    message(STATUS "ARA SDK found at ${ARA_SDK_PATH} — ARA support enabled")
+else ()
+    set(NN_HAS_ARA_SDK OFF)
+    message(WARNING "ARA SDK not found at ${ARA_SDK_PATH}. "
+                    "ARA features disabled. Run setup_dependencies.ps1 or:\n"
+                    "  git submodule update --init ThirdParty/ARA_SDK")
+endif ()
 # add_subdirectory(ThirdParty/onnxruntime)
 
 set(BaseTargetName NeuralNote)
@@ -74,7 +89,11 @@ juce_add_plugin("${BaseTargetName}"
         PLUGIN_CODE NRNT
         FORMATS AU VST3 Standalone
         PRODUCT_NAME "NeuralNote"
-        SHARED_CODE TRUE)
+        SHARED_CODE TRUE
+        # ARA support — only enabled when the ARA SDK is present.
+        IS_ARA_EFFECT ${NN_HAS_ARA_SDK}
+        ARA_FACTORY_ID "com.draudio.neuralnote.factory"
+        ARA_DOCUMENT_ARCHIVE_ID "com.draudio.neuralnote.document")
 
 # Add stack protection and increase stack size
 if(MSVC)

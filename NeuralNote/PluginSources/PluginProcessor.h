@@ -21,6 +21,9 @@ class NeuralNoteEditor;
 enum State { EmptyAudioAndMidiRegions = 0, Recording, Processing, PopulatedAudioAndMidiRegions };
 
 class NeuralNoteAudioProcessor : public PluginHelpers::ProcessorBase
+#if JucePlugin_Enable_ARA
+                               , public juce::AudioProcessorARAExtension
+#endif
 {
 public:
     NeuralNoteAudioProcessor();
@@ -28,6 +31,8 @@ public:
     ~NeuralNoteAudioProcessor() override;
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
+
+    void releaseResources() override;
 
     void processBlock(AudioBuffer<float>&, MidiBuffer&) override;
 
