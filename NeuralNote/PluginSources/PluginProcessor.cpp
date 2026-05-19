@@ -18,6 +18,7 @@ NeuralNoteAudioProcessor::NeuralNoteAudioProcessor()
     mSourceAudioManager = std::make_unique<SourceAudioManager>(this);
     mPlayer = std::make_unique<Player>(this);
     mTranscriptionManager = std::make_unique<TranscriptionManager>(this);
+    mDawMidiOut = std::make_unique<DawMidiOut>();
 }
 
 NeuralNoteAudioProcessor::~NeuralNoteAudioProcessor()
@@ -34,10 +35,13 @@ void NeuralNoteAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     mSourceAudioManager->prepareToPlay(sampleRate, samplesPerBlock);
     mTranscriptionManager->prepareToPlay(sampleRate);
     mPlayer->prepareToPlay(sampleRate, samplesPerBlock);
+    mDawMidiOut->resetSilent();
 }
 
 void NeuralNoteAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuffer& midiMessages)
 {
+    const bool midiOutEnabled = static_cast<bool> (mValueTree.getProperty (NnId::MidiOut, false));
+
 #if JucePlugin_Enable_ARA
     // In ARA mode the playback renderer owns audio rendering; skip normal recording.
     if (processBlockForARA (buffer, isNonRealtime() ? juce::AudioProcessor::Realtime::no
@@ -46,6 +50,9 @@ void NeuralNoteAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuff
     {
         mTranscriptionManager->processBlock(buffer.getNumSamples());
         mPlayer->processBlock(buffer, midiMessages);
+        mDawMidiOut->processBlock (midiMessages, buffer.getNumSamples(), getSampleRate(),
+                                   getPlayHead(), mTranscriptionManager->getNoteEventVector(),
+                                   midiOutEnabled);
         return;
     }
 #endif
@@ -59,6 +66,9 @@ void NeuralNoteAudioProcessor::processBlock(AudioBuffer<float>& buffer, MidiBuff
     }
 
     mPlayer->processBlock(buffer, midiMessages);
+    mDawMidiOut->processBlock (midiMessages, buffer.getNumSamples(), getSampleRate(),
+                               getPlayHead(), mTranscriptionManager->getNoteEventVector(),
+                               midiOutEnabled);
 }
 
 void NeuralNoteAudioProcessor::releaseResources()
@@ -131,6 +141,7 @@ void NeuralNoteAudioProcessor::clear()
     mPlayer->reset();
     mSourceAudioManager->clear();
     mTranscriptionManager->clear();
+    mDawMidiOut->resetSilent();
 
     mState.store(EmptyAudioAndMidiRegions);
 }

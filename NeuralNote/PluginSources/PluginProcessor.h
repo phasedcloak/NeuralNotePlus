@@ -14,6 +14,7 @@
 #include "ParameterHelpers.h"
 #include "TranscriptionManager.h"
 #include "NnId.h"
+#include "DawMidiOut.h"
 
 class NeuralNoteMainView;
 class NeuralNoteEditor;
@@ -90,5 +91,6 @@ private:
     std::unique_ptr<SourceAudioManager> mSourceAudioManager;
     std::unique_ptr<Player> mPlayer;
     std::unique_ptr<TranscriptionManager> mTranscriptionManager;
+    std::unique_ptr<DawMidiOut> mDawMidiOut;
     std::unique_ptr<FileLogger> mLogger;
 };
