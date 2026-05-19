@@ -9,6 +9,8 @@
 #include "notes_test.h"
 #include "midi_writer_test.h"
 #include "lyric_transcriber_test.h"
+#include "midi_output_stream_test.h"
+#include "ara_document_controller_test.h"
 
 int main()
 {
@@ -31,6 +33,12 @@ int main()
 
     std::cout << std::endl << "LYRIC TRANSCRIBER TEST" << std::endl;
     result |= !lyric_transcriber_test();
+
+    std::cout << std::endl << "MIDI OUTPUT STREAM TEST" << std::endl;
+    result |= !midi_output_stream_test();
+
+    std::cout << std::endl << "ARA DOCUMENT CONTROLLER TEST" << std::endl;
+    result |= !ara_document_controller_test();
 
     return result;
 }

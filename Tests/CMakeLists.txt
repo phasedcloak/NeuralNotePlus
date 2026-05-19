@@ -9,9 +9,11 @@ file(GLOB_RECURSE HEADERS_TESTS ${CMAKE_CURRENT_LIST_DIR}/../Lib/*.h)
 
 # PR4: tests for the lyric / MIDI export paths need MidiFileWriter.cpp and
 # LyricTranscriber.cpp compiled into the test binary.
+# PR8: DawMidiOut.cpp needed for midi_output_stream_test.
 set(NN_SOURCES_FOR_TESTS
     ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/MidiFile/MidiFileWriter.cpp
     ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/LyricTranscriber.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/DawMidiOut.cpp
 )
 
 target_sources(${PROJECT_NAME} PRIVATE

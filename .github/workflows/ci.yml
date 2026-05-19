@@ -54,3 +54,50 @@ jobs:
       - name: Test
         working-directory: build
         run: ctest -C Debug --output-on-failure
+
+  pluginval:
+    name: pluginval VST3 (Windows)
+    runs-on: windows-latest
+    needs: build-and-test
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Cache ONNX Runtime + whisper model
+        uses: actions/cache@v4
+        with:
+          path: |
+            ThirdParty/onnxruntime
+            NeuralNote/Assets/models
+          key: ${{ runner.os }}-deps-v1-${{ hashFiles('setup_dependencies.ps1') }}
+
+      - name: Initialise ARA SDK submodule
+        run: git submodule update --init --recursive ThirdParty/ARA_SDK
+
+      - name: Setup dependencies
+        shell: pwsh
+        run: ./setup_dependencies.ps1
+
+      - name: Configure (Release)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_UNIT_TESTS=OFF -DLTO=OFF
+
+      - name: Build VST3
+        run: cmake --build build --config Release --target NeuralNote_VST3
+
+      - name: Download pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Windows.zip" `
+            -OutFile pluginval.zip -UseBasicParsing
+          Expand-Archive pluginval.zip -DestinationPath pluginval_tool -Force
+
+      - name: Run pluginval
+        shell: pwsh
+        run: |
+          $vst3 = "build\NeuralNote_artefacts\Release\VST3\NeuralNote.vst3"
+          .\pluginval_tool\pluginval.exe --strictness-level 5 --validate "$vst3"
