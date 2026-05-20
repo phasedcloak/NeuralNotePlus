@@ -25,7 +25,14 @@ bool MidiFileWriter::writeMidiFile(const std::vector<Notes::Event>& inNoteEvents
     for (const auto& lyric : inLyrics)
     {
         int tick = _secondsToTicks(lyric.startTime, inExportBpm, mTicksPerQuarterNote);
-        tempoAndLyricsTrack.addEvent(MidiMessage::textMetaEvent(5, lyric.text), tick);
+        tempoAndLyricsTrack.addEvent(MidiMessage::textMetaEvent(1, lyric.text), tick);
+    }
+
+    // Dummy note on ch16 so DAWs render this as an active track and show text events.
+    if (!inLyrics.empty())
+    {
+        tempoAndLyricsTrack.addEvent(MidiMessage::noteOn (16, 0, (uint8) 1), 0);
+        tempoAndLyricsTrack.addEvent(MidiMessage::noteOff(16, 0, (uint8) 0), 1);
     }
 
     tempoAndLyricsTrack.updateMatchedPairs();

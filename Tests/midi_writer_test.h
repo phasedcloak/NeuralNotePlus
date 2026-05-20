@@ -81,7 +81,7 @@ static bool midi_writer_test()
     for (int i = 0; i < tempoLyricTrack->getNumEvents(); ++i) {
         const auto& msg = tempoLyricTrack->getEventPointer(i)->message;
         if (msg.isTempoMetaEvent()) ++tempoCount;
-        if (msg.isTextMetaEvent() && msg.getMetaEventType() == 5) {
+        if (msg.isTextMetaEvent() && msg.getMetaEventType() == 1) {
             ++lyricMetaCount;
             lyricTicks.push_back(static_cast<int>(msg.getTimeStamp()));
         }
@@ -92,6 +92,20 @@ static bool midi_writer_test()
     }
     if (lyricMetaCount != 2) {
         std::cerr << "expected 2 lyric meta events, got " << lyricMetaCount << "\n";
+        return false;
+    }
+
+    // Dummy note on ch16 at tick 0 should be present so DAWs render the track.
+    bool sawDummyNote = false;
+    for (int i = 0; i < tempoLyricTrack->getNumEvents(); ++i) {
+        const auto& msg = tempoLyricTrack->getEventPointer(i)->message;
+        if (msg.isNoteOn() && msg.getChannel() == 16 && msg.getNoteNumber() == 0) {
+            sawDummyNote = true;
+            break;
+        }
+    }
+    if (!sawDummyNote) {
+        std::cerr << "expected dummy note-on on ch16 in lyric track\n";
         return false;
     }
     // 0.0 s -> tick 0; 0.5 s @ 120 bpm = 1 quarter = 960 ticks
