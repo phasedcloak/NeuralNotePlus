@@ -6,6 +6,22 @@
 #include "PluginProcessor.h"
 #include "NeuralNoteMainView.h"
 
+namespace {
+// Snapshot-style undo action: captures full before/after lyric vectors.
+struct LyricSnapshotAction : public juce::UndoableAction
+{
+    std::function<void()> mPerformFn;
+    std::function<void()> mUndoFn;
+
+    LyricSnapshotAction(std::function<void()> p, std::function<void()> u)
+        : mPerformFn(std::move(p)), mUndoFn(std::move(u)) {}
+
+    bool perform() override { mPerformFn(); return true; }
+    bool undo()    override { mUndoFn();    return true; }
+    int  getSizeInUnits() override { return 1; }
+};
+} // namespace
+
 TranscriptionManager::TranscriptionManager(NeuralNoteAudioProcessor* inProcessor)
     : mProcessor(inProcessor)
     , mTimeQuantizeOptions(inProcessor)
@@ -55,6 +71,8 @@ void TranscriptionManager::timerCallback()
         _repaintPianoRoll();
     } else if (mShouldUpdateLyrics) {
         mShouldUpdateLyrics = false;
+        if (!mLyricsUserEdited)
+            mEditedLyrics = mLyricTranscriber.getLyrics();
         _repaintPianoRoll();
     }
 }
@@ -249,6 +267,9 @@ void TranscriptionManager::clear()
     mPostProcessedNotes.clear();
     mTimeQuantizeOptions.clear();
     mLyricTranscriber.clear();
+    mEditedLyrics.clear();
+    mLyricsUserEdited = false;
+    mUndoManager.clearUndoHistory();
 }
 
 void TranscriptionManager::launchTranscribeJob()
@@ -281,7 +302,12 @@ void TranscriptionManager::_repaintPianoRoll()
 
 std::vector<LyricTranscriber::LyricEvent> TranscriptionManager::getLyrics() const
 {
-    return mLyricTranscriber.getLyrics();
+    return mEditedLyrics;
+}
+
+size_t TranscriptionManager::getLyricCount() const
+{
+    return mEditedLyrics.size();
 }
 
 bool TranscriptionManager::isLyricTranscriptionEnabled() const
@@ -292,4 +318,84 @@ bool TranscriptionManager::isLyricTranscriptionEnabled() const
 void TranscriptionManager::setLyricTranscriptionEnabled(bool enabled)
 {
     mLyricTranscriptionEnabled = enabled;
+}
+
+void TranscriptionManager::addLyric(LyricTranscriber::LyricEvent lyric)
+{
+    auto before = mEditedLyrics;
+    auto after  = mEditedLyrics;
+    auto it = std::lower_bound(after.begin(), after.end(), lyric,
+                               [](const auto& a, const auto& b) { return a.startTime < b.startTime; });
+    after.insert(it, std::move(lyric));
+
+    mUndoManager.perform(new LyricSnapshotAction(
+        [this, after]() mutable { mEditedLyrics = after;  mLyricsUserEdited = true; _repaintPianoRoll(); },
+        [this, before]() mutable { mEditedLyrics = before; _repaintPianoRoll(); }));
+}
+
+void TranscriptionManager::removeLyric(size_t index)
+{
+    if (index >= mEditedLyrics.size())
+        return;
+
+    auto before = mEditedLyrics;
+    auto after  = mEditedLyrics;
+    after.erase(after.begin() + static_cast<ptrdiff_t>(index));
+
+    mUndoManager.perform(new LyricSnapshotAction(
+        [this, after]() mutable { mEditedLyrics = after;  mLyricsUserEdited = true; _repaintPianoRoll(); },
+        [this, before]() mutable { mEditedLyrics = before; _repaintPianoRoll(); }));
+}
+
+void TranscriptionManager::updateLyricText(size_t index, const std::string& text)
+{
+    if (index >= mEditedLyrics.size())
+        return;
+
+    auto before = mEditedLyrics;
+    auto after  = mEditedLyrics;
+    after[index].text = text;
+
+    mUndoManager.perform(new LyricSnapshotAction(
+        [this, after]() mutable { mEditedLyrics = after;  mLyricsUserEdited = true; _repaintPianoRoll(); },
+        [this, before]() mutable { mEditedLyrics = before; _repaintPianoRoll(); }));
+}
+
+void TranscriptionManager::updateLyricTime(size_t index, double startTime, double endTime)
+{
+    if (index >= mEditedLyrics.size())
+        return;
+
+    auto before = mEditedLyrics;
+    auto after  = mEditedLyrics;
+    after[index].startTime = startTime;
+    after[index].endTime   = endTime;
+    std::stable_sort(after.begin(), after.end(),
+                     [](const auto& a, const auto& b) { return a.startTime < b.startTime; });
+
+    mUndoManager.perform(new LyricSnapshotAction(
+        [this, after]() mutable { mEditedLyrics = after;  mLyricsUserEdited = true; _repaintPianoRoll(); },
+        [this, before]() mutable { mEditedLyrics = before; _repaintPianoRoll(); }));
+}
+
+void TranscriptionManager::moveLyricPreview(size_t index, double startTime, double endTime)
+{
+    if (index >= mEditedLyrics.size())
+        return;
+    mEditedLyrics[index].startTime = startTime;
+    mEditedLyrics[index].endTime   = endTime;
+    _repaintPianoRoll();
+}
+
+void TranscriptionManager::setLyrics(std::vector<LyricTranscriber::LyricEvent> lyrics, bool markUserEdited)
+{
+    mEditedLyrics     = std::move(lyrics);
+    mLyricsUserEdited = markUserEdited;
+    mUndoManager.clearUndoHistory();
+    _repaintPianoRoll();
+}
+
+juce::UndoManager& TranscriptionManager::getUndoManager()
+{
+    return mUndoManager;
 }

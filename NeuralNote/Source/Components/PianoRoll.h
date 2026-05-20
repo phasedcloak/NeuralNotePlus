@@ -9,6 +9,7 @@
 
 #include "BasicPitchConstants.h"
 #include "Keyboard.h"
+#include "LyricTranscriber.h"
 #include "PluginProcessor.h"
 #include "UIDefines.h"
 #include "Playhead.h"
@@ -30,8 +31,14 @@ public:
     void changeListenerCallback(ChangeBroadcaster* source) override;
 
     void mouseDown(const MouseEvent& event) override;
+    void mouseDrag(const MouseEvent& event) override;
+    void mouseUp(const MouseEvent& event) override;
+    void mouseDoubleClick(const MouseEvent& event) override;
+    bool keyPressed(const KeyPress& key) override;
 
     void setZoomLevel(double inZoomLevel);
+
+    static constexpr float kLyricLaneHeight = 14.0f;
 
 private:
     void valueTreePropertyChanged(ValueTree& treeWhosePropertyHasChanged, const Identifier& property) override;
@@ -66,6 +73,13 @@ private:
     float _getNoteWidth(int inNote) const;
 
     void _drawBeatVerticalLines(Graphics& g) const;
+    void _drawLyricLane(Graphics& g, const std::vector<LyricTranscriber::LyricEvent>& lyrics) const;
+
+    Rectangle<float> _getLyricBounds(size_t index,
+                                     const std::vector<LyricTranscriber::LyricEvent>& lyrics) const;
+
+    void _openLyricEditor(int index);
+    void _closeLyricEditor(bool commit);
 
     double _beatPosQnToPixel(double inPosQn, double inOffsetBarStart, double inSecondsPerBeat) const;
 
@@ -78,6 +92,19 @@ private:
     NeuralNoteAudioProcessor* mProcessor;
 
     Playhead mPlayhead;
+
+    // Lyric editing state (Phases 1–4, 6)
+    int mSelectedLyricIdx = -1;
+    int mEditingLyricIdx  = -1;
+
+    int    mDragLyricIdx       = -1;
+    float  mDragOffsetX        = 0.0f;
+    double mDragOrigStartTime  = 0.0;
+    double mDragOrigDuration   = 0.0;
+    double mDragFinalStartTime = 0.0;
+    bool   mDragMoved          = false;
+
+    std::unique_ptr<juce::TextEditor> mLyricEditor;
 };
 
 #endif // PianoRoll_h

@@ -1,5 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "NnId.h"
+#include "LyricTranscriber.h"
 
 NeuralNoteAudioProcessor::NeuralNoteAudioProcessor()
     : mAPVTS(*this, nullptr, NnId::ParametersId, ParameterHelpers::createParameterLayout())
@@ -101,6 +103,18 @@ void NeuralNoteAudioProcessor::getStateInformation(MemoryBlock& destData)
 
     full_state_tree.appendChild(mValueTree, nullptr);
 
+    // LYRICS
+    ValueTree lyrics_tree(NnId::LyricsStateId);
+    for (const auto& lyric : mTranscriptionManager->getLyrics())
+    {
+        ValueTree item(NnId::LyricItemId);
+        item.setProperty(NnId::LyricTextId,  juce::String(lyric.text), nullptr);
+        item.setProperty(NnId::LyricStartId, lyric.startTime,          nullptr);
+        item.setProperty(NnId::LyricEndId,   lyric.endTime,            nullptr);
+        lyrics_tree.appendChild(item, nullptr);
+    }
+    full_state_tree.appendChild(lyrics_tree, nullptr);
+
     std::unique_ptr<XmlElement> xml(full_state_tree.createXml());
 
     if (xml != nullptr) {
@@ -132,6 +146,24 @@ void NeuralNoteAudioProcessor::setStateInformation(const void* data, int sizeInB
             _updateValueTree(new_value_tree);
         } else {
             jassertfalse;
+        }
+
+        // Restore lyrics (schema version 1)
+        auto lyrics_tree = full_state_tree.getChildWithName(NnId::LyricsStateId);
+        if (lyrics_tree.isValid())
+        {
+            std::vector<LyricTranscriber::LyricEvent> lyrics;
+            lyrics.reserve(static_cast<size_t>(lyrics_tree.getNumChildren()));
+            for (int i = 0; i < lyrics_tree.getNumChildren(); ++i)
+            {
+                auto item = lyrics_tree.getChild(i);
+                LyricTranscriber::LyricEvent ev;
+                ev.text      = item.getProperty(NnId::LyricTextId).toString().toStdString();
+                ev.startTime = static_cast<double>(item.getProperty(NnId::LyricStartId));
+                ev.endTime   = static_cast<double>(item.getProperty(NnId::LyricEndId));
+                lyrics.push_back(std::move(ev));
+            }
+            mTranscriptionManager->setLyrics(std::move(lyrics), true);
         }
     }
 }

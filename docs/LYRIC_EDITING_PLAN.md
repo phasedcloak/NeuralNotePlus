@@ -2,6 +2,19 @@
 
 Add ability to edit, drag, add, and delete lyric events directly on the piano roll.
 
+## Implementation status
+
+| Phase | Status |
+|-------|--------|
+| 0 — data model refactor | ✅ Done |
+| 1 — hit testing + selection | ✅ Done |
+| 2 — inline text edit | ✅ Done |
+| 3 — drag time position | ✅ Done |
+| 4 — add / delete | ✅ Done |
+| 5 — persistence | ✅ Done |
+| 6 — undo / redo | ✅ Done |
+| 7 — re-transcription overwrite policy | ⏳ v1: auto-transcribe skips overwrite if user has edited; full dialog deferred |
+
 ---
 
 ## Current state (baseline)

@@ -43,8 +43,19 @@ public:
     void clear();
 
     std::vector<LyricTranscriber::LyricEvent> getLyrics() const;
+    size_t getLyricCount() const;
     bool isLyricTranscriptionEnabled() const;
     void setLyricTranscriptionEnabled(bool enabled);
+
+    // Editing API — all must be called from the message thread.
+    void addLyric(LyricTranscriber::LyricEvent lyric);
+    void removeLyric(size_t index);
+    void updateLyricText(size_t index, const std::string& text);
+    void updateLyricTime(size_t index, double startTime, double endTime);
+    void moveLyricPreview(size_t index, double startTime, double endTime);
+    void setLyrics(std::vector<LyricTranscriber::LyricEvent> lyrics, bool markUserEdited = false);
+
+    juce::UndoManager& getUndoManager();
 
 private:
     void _runModel();
@@ -74,6 +85,11 @@ private:
     LyricTranscriber mLyricTranscriber;
     std::atomic<bool> mLyricTranscriptionEnabled = false;
     std::atomic<bool> mShouldUpdateLyrics = false;
+
+    // Owned editable lyrics (message-thread only after init)
+    std::vector<LyricTranscriber::LyricEvent> mEditedLyrics;
+    bool mLyricsUserEdited = false;
+    juce::UndoManager mUndoManager { 30 };
 };
 
 #endif //TranscriptionManager_h

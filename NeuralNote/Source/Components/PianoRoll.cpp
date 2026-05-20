@@ -19,6 +19,20 @@ PianoRoll::PianoRoll(NeuralNoteAudioProcessor* inProcessor, Keyboard& keyboard, 
     addAndMakeVisible(mPlayhead);
 
     mProcessor->addListenerToStateValueTree(this);
+
+    // Inline lyric text editor
+    mLyricEditor = std::make_unique<juce::TextEditor>();
+    mLyricEditor->setColour(juce::TextEditor::backgroundColourId, juce::Colours::black.withAlpha(0.85f));
+    mLyricEditor->setColour(juce::TextEditor::textColourId,       juce::Colours::white);
+    mLyricEditor->setColour(juce::TextEditor::outlineColourId,    juce::Colours::yellow);
+    mLyricEditor->setFont(juce::Font(11.0f));
+    mLyricEditor->onReturnKey  = [this] { _closeLyricEditor(true);  };
+    mLyricEditor->onEscapeKey  = [this] { _closeLyricEditor(false); };
+    mLyricEditor->onFocusLost  = [this] { _closeLyricEditor(true);  };
+    mLyricEditor->setVisible(false);
+    addChildComponent(*mLyricEditor);
+
+    setWantsKeyboardFocus(true);
 }
 
 PianoRoll::~PianoRoll()
@@ -67,24 +81,6 @@ void PianoRoll::paint(Graphics& g)
             _drawBeatVerticalLines(g);
         }
 
-        // Draw lyric labels along top edge when lyrics are enabled
-        if (mProcessor->getParameterValue(ParameterHelpers::EnableLyricsId) > 0.5f) {
-            const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
-            if (!lyrics.empty()) {
-                g.setFont(juce::Font(10.0f));
-                for (const auto& lyric : lyrics) {
-                    const float x = _timeToPixel(static_cast<float>(lyric.startTime));
-                    if (x >= 0 && x < rect_width) {
-                        g.setColour(Colours::white.withAlpha(0.85f));
-                        g.drawText(juce::String(lyric.text),
-                                   juce::Rectangle<float>(x + 2.0f, 2.0f, 120.0f, 12.0f),
-                                   juce::Justification::centredLeft,
-                                   true);
-                    }
-                }
-            }
-        }
-
         // Draw notes
         for (auto& note_event: mProcessor->getTranscriptionManager()->getNoteEventVector()) {
             auto [note_y_start, note_height] = _getNoteHeightAndWidthPianoRoll(note_event.pitch);
@@ -130,6 +126,12 @@ void PianoRoll::paint(Graphics& g)
                 }
             }
         }
+
+        // Draw lyric lane on top of notes when lyrics are enabled
+        if (mProcessor->getParameterValue(ParameterHelpers::EnableLyricsId) > 0.5f) {
+            const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
+            _drawLyricLane(g, lyrics);
+        }
     }
 }
 
@@ -142,7 +144,176 @@ void PianoRoll::changeListenerCallback(ChangeBroadcaster* source)
 
 void PianoRoll::mouseDown(const MouseEvent& event)
 {
+    // Shifting focus away from an open text editor commits the edit.
+    grabKeyboardFocus();
+
+    const bool lyricsEnabled =
+        mProcessor->getParameterValue(ParameterHelpers::EnableLyricsId) > 0.5f;
+    const bool inLyricLane = event.y < static_cast<int>(kLyricLaneHeight);
+
+    if (lyricsEnabled && inLyricLane)
+    {
+        const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
+
+        // Find hit lyric
+        int hitIdx = -1;
+        for (int i = 0; i < static_cast<int>(lyrics.size()); ++i)
+            if (_getLyricBounds(static_cast<size_t>(i), lyrics)
+                    .contains(event.getPosition().toFloat()))
+                hitIdx = i;
+
+        if (event.mods.isRightButtonDown())
+        {
+            juce::PopupMenu menu;
+            if (hitIdx >= 0)
+            {
+                menu.addItem(1, "Edit text");
+                menu.addItem(2, "Delete");
+            }
+            else
+            {
+                menu.addItem(3, "Add lyric here");
+            }
+
+            const float clickTime = _pixelToTime(static_cast<float>(event.x));
+            const int   hitCopy   = hitIdx;
+
+            menu.showMenuAsync(juce::PopupMenu::Options{}, [this, hitCopy, clickTime](int result)
+            {
+                auto* tm = mProcessor->getTranscriptionManager();
+                if (result == 1 && hitCopy >= 0)
+                {
+                    _openLyricEditor(hitCopy);
+                }
+                else if (result == 2 && hitCopy >= 0)
+                {
+                    if (mSelectedLyricIdx == hitCopy)
+                        mSelectedLyricIdx = -1;
+                    tm->removeLyric(static_cast<size_t>(hitCopy));
+                }
+                else if (result == 3)
+                {
+                    LyricTranscriber::LyricEvent ev{ "<new>", clickTime, clickTime + 0.5 };
+                    tm->addLyric(ev);
+                    const auto updated = tm->getLyrics();
+                    for (int i = 0; i < static_cast<int>(updated.size()); ++i)
+                        if (std::abs(updated[static_cast<size_t>(i)].startTime - clickTime) < 1e-9)
+                            _openLyricEditor(i);
+                }
+            });
+            return;
+        }
+
+        // Left click: select + start drag
+        mSelectedLyricIdx = hitIdx;
+        if (hitIdx >= 0)
+        {
+            mDragLyricIdx      = hitIdx;
+            mDragOffsetX       = static_cast<float>(event.x)
+                                 - _timeToPixel(static_cast<float>(lyrics[static_cast<size_t>(hitIdx)].startTime));
+            mDragOrigStartTime = lyrics[static_cast<size_t>(hitIdx)].startTime;
+            mDragOrigDuration  = lyrics[static_cast<size_t>(hitIdx)].endTime
+                                 - lyrics[static_cast<size_t>(hitIdx)].startTime;
+            mDragFinalStartTime = mDragOrigStartTime;
+            mDragMoved          = false;
+        }
+        repaint();
+        return;
+    }
+
+    // Below lyric lane: set playhead
     mPlayhead.setPlayheadTime(_pixelToTime(static_cast<float>(event.x)));
+}
+
+void PianoRoll::mouseDrag(const MouseEvent& event)
+{
+    if (mDragLyricIdx < 0)
+        return;
+
+    double newStart = static_cast<double>(
+        _pixelToTime(static_cast<float>(event.x) - mDragOffsetX));
+    newStart = std::max(0.0, newStart);
+
+    mDragFinalStartTime = newStart;
+    mDragMoved          = true;
+
+    mProcessor->getTranscriptionManager()->moveLyricPreview(
+        static_cast<size_t>(mDragLyricIdx), newStart, newStart + mDragOrigDuration);
+}
+
+void PianoRoll::mouseUp(const MouseEvent& /*event*/)
+{
+    if (mDragLyricIdx >= 0 && mDragMoved)
+    {
+        const double finalStart = mDragFinalStartTime;
+        // Restore original so updateLyricTime records the correct before/after for undo.
+        mProcessor->getTranscriptionManager()->moveLyricPreview(
+            static_cast<size_t>(mDragLyricIdx), mDragOrigStartTime,
+            mDragOrigStartTime + mDragOrigDuration);
+
+        mProcessor->getTranscriptionManager()->updateLyricTime(
+            static_cast<size_t>(mDragLyricIdx), finalStart, finalStart + mDragOrigDuration);
+
+        // Index may have changed after re-sort; clear selection to avoid stale index.
+        mSelectedLyricIdx = -1;
+    }
+
+    mDragLyricIdx = -1;
+    mDragMoved    = false;
+}
+
+void PianoRoll::mouseDoubleClick(const MouseEvent& event)
+{
+    const bool lyricsEnabled =
+        mProcessor->getParameterValue(ParameterHelpers::EnableLyricsId) > 0.5f;
+    if (!lyricsEnabled)
+        return;
+
+    if (event.y >= static_cast<int>(kLyricLaneHeight))
+        return;
+
+    const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
+    for (int i = 0; i < static_cast<int>(lyrics.size()); ++i)
+        if (_getLyricBounds(static_cast<size_t>(i), lyrics)
+                .contains(event.getPosition().toFloat()))
+        {
+            _openLyricEditor(i);
+            return;
+        }
+}
+
+bool PianoRoll::keyPressed(const KeyPress& key)
+{
+    if (key == KeyPress::deleteKey || key == KeyPress::backspaceKey)
+    {
+        if (mSelectedLyricIdx >= 0 && mEditingLyricIdx < 0)
+        {
+            mProcessor->getTranscriptionManager()->removeLyric(
+                static_cast<size_t>(mSelectedLyricIdx));
+            mSelectedLyricIdx = -1;
+            return true;
+        }
+    }
+
+    const bool isCmd   = key.getModifiers().isCommandDown();
+    const bool isShift = key.getModifiers().isShiftDown();
+
+    if (isCmd && !isShift && key.getKeyCode() == 'Z')
+    {
+        mProcessor->getTranscriptionManager()->getUndoManager().undo();
+        mSelectedLyricIdx = -1;
+        return true;
+    }
+
+    if ((isCmd && isShift && key.getKeyCode() == 'Z')
+        || (isCmd && key.getKeyCode() == 'Y'))
+    {
+        mProcessor->getTranscriptionManager()->getUndoManager().redo();
+        mSelectedLyricIdx = -1;
+        return true;
+    }
+
+    return false;
 }
 
 void PianoRoll::valueTreePropertyChanged(ValueTree& treeWhosePropertyHasChanged, const Identifier& property)
@@ -203,6 +374,89 @@ bool PianoRoll::_isWhiteKey(int inNote)
 float PianoRoll::_getNoteWidth(int inNote) const
 {
     return _isWhiteKey(inNote) ? mKeyboard.getKeyWidth() : mKeyboard.getBlackNoteWidth();
+}
+
+void PianoRoll::_drawLyricLane(Graphics& g,
+                               const std::vector<LyricTranscriber::LyricEvent>& lyrics) const
+{
+    if (lyrics.empty())
+        return;
+
+    const float w = static_cast<float>(getWidth());
+
+    // Semi-transparent lane background
+    g.setColour(juce::Colours::black.withAlpha(0.45f));
+    g.fillRect(0.0f, 0.0f, w, kLyricLaneHeight);
+
+    g.setFont(juce::Font(10.0f));
+
+    for (size_t i = 0; i < lyrics.size(); ++i)
+    {
+        const auto bounds = _getLyricBounds(i, lyrics);
+        if (bounds.getX() < 0 || bounds.getX() >= w)
+            continue;
+
+        const bool selected = (static_cast<int>(i) == mSelectedLyricIdx);
+        if (selected)
+        {
+            g.setColour(juce::Colours::yellow.withAlpha(0.35f));
+            g.fillRect(bounds);
+            g.setColour(juce::Colours::yellow.withAlpha(0.8f));
+            g.drawRect(bounds, 1.0f);
+        }
+
+        g.setColour(selected ? juce::Colours::yellow : juce::Colours::white.withAlpha(0.9f));
+        g.drawText(juce::String(lyrics[i].text),
+                   bounds.withTrimmedLeft(2.0f),
+                   juce::Justification::centredLeft,
+                   true);
+    }
+}
+
+Rectangle<float> PianoRoll::_getLyricBounds(
+    size_t index, const std::vector<LyricTranscriber::LyricEvent>& lyrics) const
+{
+    if (index >= lyrics.size())
+        return {};
+    const float x = _timeToPixel(static_cast<float>(lyrics[index].startTime));
+    return { x, 0.0f, 120.0f, kLyricLaneHeight };
+}
+
+void PianoRoll::_openLyricEditor(int index)
+{
+    _closeLyricEditor(false);
+
+    const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
+    if (index < 0 || static_cast<size_t>(index) >= lyrics.size())
+        return;
+
+    mEditingLyricIdx  = index;
+    mSelectedLyricIdx = index;
+
+    const auto bounds = _getLyricBounds(static_cast<size_t>(index), lyrics);
+    const int  edX    = static_cast<int>(bounds.getX());
+    const int  edW    = std::max(static_cast<int>(bounds.getWidth()), 120);
+    mLyricEditor->setBounds(edX, 0, edW, static_cast<int>(kLyricLaneHeight));
+    mLyricEditor->setText(juce::String(lyrics[static_cast<size_t>(index)].text), false);
+    mLyricEditor->setVisible(true);
+    mLyricEditor->grabKeyboardFocus();
+    mLyricEditor->selectAll();
+}
+
+void PianoRoll::_closeLyricEditor(bool commit)
+{
+    if (mEditingLyricIdx < 0)
+        return;
+
+    if (commit && mLyricEditor->isVisible())
+    {
+        mProcessor->getTranscriptionManager()->updateLyricText(
+            static_cast<size_t>(mEditingLyricIdx),
+            mLyricEditor->getText().toStdString());
+    }
+
+    mLyricEditor->setVisible(false);
+    mEditingLyricIdx = -1;
 }
 
 void PianoRoll::_drawBeatVerticalLines(Graphics& g) const
