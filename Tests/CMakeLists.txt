@@ -29,6 +29,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/onnxruntime/include
     ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/minimp3
     ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/whisper.cpp/include
+    ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/whisper.cpp/ggml/include
     ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source
     ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/MidiFile
 )
@@ -56,14 +57,60 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
         bin_data
         PUBLIC
         juce_recommended_config_flags
-        juce_recommended_lto_flags)
+        $<$<BOOL:${LTO}>:juce_recommended_lto_flags>)
 #juce_recommended_warning_flags
 
 target_compile_definitions(${PROJECT_NAME}
         PRIVATE
         TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/test_data"
         USE_TEST_NOTE_FRAME_TO_TIME=1
+        NEURALNOTE_ASSETS_DIR="${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Assets"
 )
 
 # Register with CTest so `ctest --output-on-failure` runs the suite.
 add_test(NAME UnitTests COMMAND ${PROJECT_NAME})
+
+# ---- ARA Host Driver: true ARA protocol test (loads built VST3 DLL) ----
+# Only built when the ARA SDK is present.  The DLL must already be compiled
+# (cmake --build .. --target NeuralNote_VST3) before running this target.
+if (NN_HAS_ARA_SDK)
+    set(ARA_SDK_PATH "${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/ARA_SDK")
+    set(VST3_SDK_PATH
+        "${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/JUCE/modules/juce_audio_processors/format_types/VST3_SDK")
+
+    juce_add_console_app(ARAHostDriver PRODUCT_NAME "ARA Host Driver")
+    juce_generate_juce_header(ARAHostDriver)
+
+    target_sources(ARAHostDriver PRIVATE
+        ara_host_driver.cpp
+        "${ARA_SDK_PATH}/ARA_Library/Dispatch/ARAHostDispatch.cpp"
+    )
+
+    target_include_directories(ARAHostDriver PRIVATE
+        "${ARA_SDK_PATH}"
+        "${VST3_SDK_PATH}"
+    )
+
+    # DLL directory baked in; must point to the x86_64-win sub-folder of the VST3 bundle.
+    set(NN_VST3_DLL_DIR
+        "${CMAKE_BINARY_DIR}/NeuralNote_artefacts/Release/VST3/NeuralNote.vst3/Contents/x86_64-win"
+        CACHE PATH "Directory containing NeuralNote.vst3 DLL and sibling DLLs")
+
+    target_compile_definitions(ARAHostDriver PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/test_data"
+        NN_VST3_DLL_DIR="${NN_VST3_DLL_DIR}"
+    )
+
+    target_link_libraries(ARAHostDriver PRIVATE
+        juce::juce_audio_utils
+        PUBLIC
+        juce_recommended_config_flags
+        $<$<BOOL:${LTO}>:juce_recommended_lto_flags>
+    )
+
+    add_test(NAME ARAHostDriver
+        COMMAND ARAHostDriver
+        WORKING_DIRECTORY "${NN_VST3_DLL_DIR}")
+endif()

@@ -27,33 +27,13 @@ namespace
         return 440.0f * std::pow (2.0f, (pitch - 69) / 12.0f);
     }
 
-    // Convert seconds to quarter notes.
-    // If a MusicalContext with tempo entries is available we use the first entry;
-    // otherwise we fall back to 120 BPM (2 quarter notes per second).
+    // Convert seconds to quarter notes. Uses 120 BPM (2 QN/s) as a fixed fallback.
+    // A full implementation would derive BPM from adjacent ARAContentTempoEntry pairs
+    // via a HostContentReader<kARAContentTypeTempoEntries> — deferred until needed.
     static ARA::ARAQuarterPosition secondsToQuarters (double seconds,
-                                                      ARA::PlugIn::DocumentController* dc)
+                                                      ARA::PlugIn::DocumentController* /*dc*/)
     {
-        double bpm = 120.0;
-
-        for (auto* mc : dc->getDocument()->getMusicalContexts())
-        {
-            if (mc->getContentGrade (ARA::kARAContentTypeTempoEntries) > ARA::kARAContentGradeInitial
-                && mc->isContentAvailable (ARA::kARAContentTypeTempoEntries))
-            {
-                auto* reader = mc->createContentReader (ARA::kARAContentTypeTempoEntries, nullptr);
-                if (reader && reader->getEventCount() > 0)
-                {
-                    const auto* entry = static_cast<const ARA::ARAContentTempoEntry*> (
-                        reader->getDataForEvent (0));
-                    if (entry && entry->bpm > 0.0)
-                        bpm = entry->bpm;
-                    // We only use the first (or closest) entry for a simple linear conversion.
-                }
-                break;
-            }
-        }
-
-        return seconds * bpm / 60.0;
+        return seconds * 120.0 / 60.0;
     }
 
     class NeuralNoteNotesContentReader final : public ARA::PlugIn::ContentReader
@@ -222,12 +202,12 @@ void NeuralNoteARADocumentController::doRequestAudioSourceContentAnalysis (
 
         // ---- 3. Run BasicPitch transcription ----------------------------------
         BasicPitch basicPitch;
-        basicPitch.setParameters (0.5f, 0.5f, 100.0f); // sensible defaults
+        basicPitch.setParameters (0.5f, 0.5f, 100.0f);
         basicPitch.transcribeToMIDI (dsBuffer.getWritePointer (0), dsBuffer.getNumSamples());
 
         NoteOptions noteOptions;
         noteOptions.setParameters (false, NoteUtils::RootNote::C, NoteUtils::ScaleType::Chromatic,
-                                   NoteUtils::SnapMode::Closest, 0, 127);
+                                   NoteUtils::SnapMode::Adjust, 0, 127);
         auto notes = noteOptions.process (basicPitch.getNoteEvents());
         Notes::dropOverlappingPitchBends (notes);
         Notes::mergeOverlappingNotesWithSamePitch (notes);
@@ -251,17 +231,53 @@ void NeuralNoteARADocumentController::doRequestAudioSourceContentAnalysis (
         dcPtr->notifyAudioSourceAnalysisProgressUpdated (audioSource, 1.0f);
         dcPtr->notifyAudioSourceAnalysisProgressCompleted (audioSource);
         dcPtr->notifyAudioSourceContentChanged (
-            static_cast<juce::ARAAudioSource*> (audioSource),
-            juce::ARAContentUpdateScopes::notesAreOutOfDate());
+            audioSource,
+            ARA::ContentUpdateScopes::notesAreAffected());
     });
 }
 
 // ============================================================
 // Global ARA factory entry point (required by JUCE ARA).
+// Implements ARA::PlugIn::FactoryConfig directly so analyzeableContentTypes
+// is hardcoded to kARAContentTypeNotes without depending on JucePlugin_ARAContentTypes.
 // ============================================================
+namespace
+{
+    class NeuralNoteFactoryConfig : public ARA::PlugIn::FactoryConfig
+    {
+    public:
+        const char* getFactoryID()        const noexcept override { return JucePlugin_ARAFactoryID; }
+        const char* getPlugInName()       const noexcept override { return JucePlugin_Name; }
+        const char* getManufacturerName() const noexcept override { return JucePlugin_Manufacturer; }
+        const char* getInformationURL()   const noexcept override { return JucePlugin_ManufacturerWebsite; }
+        const char* getVersion()          const noexcept override { return JucePlugin_VersionString; }
+        const char* getDocumentArchiveID() const noexcept override { return JucePlugin_ARADocumentArchiveID; }
+
+        ARA::ARASize getAnalyzeableContentTypesCount() const noexcept override { return 1; }
+        const ARA::ARAContentType* getAnalyzeableContentTypes() const noexcept override
+        {
+            static const ARA::ARAContentType types[] = { ARA::kARAContentTypeNotes };
+            return types;
+        }
+
+        ARA::PlugIn::DocumentController* createDocumentController (
+            const ARA::PlugIn::PlugInEntry*              entry,
+            const ARA::ARADocumentControllerHostInstance* instance) const noexcept override
+        {
+            auto* spec = new NeuralNoteARADocumentController (entry, instance);
+            return spec->getDocumentController();
+        }
+
+        void destroyDocumentController (ARA::PlugIn::DocumentController* controller) const noexcept override
+        {
+            delete juce::ARADocumentControllerSpecialisation::getSpecialisedDocumentController<NeuralNoteARADocumentController> (controller);
+        }
+    };
+}
+
 const ARA::ARAFactory* JUCE_CALLTYPE createARAFactory()
 {
-    return juce::ARADocumentControllerSpecialisation::createARAFactory<NeuralNoteARADocumentController>();
+    return ARA::PlugIn::PlugInEntry::getPlugInEntry<NeuralNoteFactoryConfig>()->getFactory();
 }
 
 #endif // JucePlugin_Enable_ARA

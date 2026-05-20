@@ -38,7 +38,11 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(ThirdParty/JUCE)
 add_subdirectory(ThirdParty/RTNeural)
+# Force static build for whisper/ggml: avoids multiple-/MT-CRT-instance crash
+# when the DLLs are loaded into a process that already has its own static CRT.
+set(BUILD_SHARED_LIBS OFF)
 add_subdirectory(ThirdParty/whisper.cpp)
+unset(BUILD_SHARED_LIBS)
 
 # ARA SDK — optional. Set path so JUCE can enable ARA features.
 # Run setup_dependencies.ps1 (or git submodule update --init ThirdParty/ARA_SDK)
@@ -92,8 +96,9 @@ juce_add_plugin("${BaseTargetName}"
         SHARED_CODE TRUE
         # ARA support — only enabled when the ARA SDK is present.
         IS_ARA_EFFECT ${NN_HAS_ARA_SDK}
-        ARA_FACTORY_ID "com.draudio.neuralnote.factory"
-        ARA_DOCUMENT_ARCHIVE_ID "com.draudio.neuralnote.document")
+        ARA_FACTORY_ID "\"com.draudio.neuralnote.factory\""
+        ARA_DOCUMENT_ARCHIVE_ID "\"com.draudio.neuralnote.document\""
+        ARA_ANALYSIS_TYPES kARAContentTypeNotes)
 
 # Add stack protection and increase stack size
 if(MSVC)
@@ -151,16 +156,24 @@ juce_add_binary_data(bin_data SOURCES ${RESOURCES_FILES})
 # instead of disk. Kept in a separate target to avoid bloating BasicPitchCNN
 # (which only needs UI resources). Uses a dedicated namespace to avoid the
 # default BinaryData:: name colliding with bin_data.
+# NN_EMBED_WHISPER=OFF disables embedding (needed on low-RAM machines where
+# MSVC C1060 out-of-heap compiling the ~150MB BinaryData1.cpp).
+option(NN_EMBED_WHISPER "Embed ggml-base.bin whisper model at compile time" ON)
 set(WHISPER_MODEL_FILE "${CMAKE_CURRENT_LIST_DIR}/NeuralNote/Assets/models/ggml-base.bin")
-if (EXISTS "${WHISPER_MODEL_FILE}")
+if (NN_EMBED_WHISPER AND EXISTS "${WHISPER_MODEL_FILE}")
     juce_add_binary_data(whisper_bin_data NAMESPACE WhisperBinary SOURCES "${WHISPER_MODEL_FILE}")
     set(NN_HAS_EMBEDDED_WHISPER_MODEL ON)
     message(STATUS "Embedding whisper model from ${WHISPER_MODEL_FILE}")
 else ()
     set(NN_HAS_EMBEDDED_WHISPER_MODEL OFF)
-    message(WARNING "ggml-base.bin not found at ${WHISPER_MODEL_FILE}; "
-                    "LyricTranscriber will fall back to runtime file load. "
-                    "Run setup_dependencies.ps1 to enable embedded model.")
+    if (NOT NN_EMBED_WHISPER)
+        message(STATUS "Whisper model embedding disabled (NN_EMBED_WHISPER=OFF). "
+                       "LyricTranscriber will load from disk at runtime.")
+    else ()
+        message(WARNING "ggml-base.bin not found at ${WHISPER_MODEL_FILE}; "
+                        "LyricTranscriber will fall back to runtime file load. "
+                        "Run setup_dependencies.ps1 to enable embedded model.")
+    endif ()
 endif ()
 
 add_library(BasicPitchCNN STATIC ${CMAKE_CURRENT_LIST_DIR}/Lib/Model/BasicPitchCNN.cpp)
@@ -276,6 +289,9 @@ if(WIN32)
             $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:${BaseTargetName}_VST3>
+            $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData/features_model.onnx
             $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
     )
 
