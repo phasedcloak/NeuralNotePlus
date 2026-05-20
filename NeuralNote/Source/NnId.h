@@ -49,11 +49,14 @@ inline static Identifier TimeQuantizeRefLastBarQnId = "TIME_QUANTIZE_REF_LAST_BA
 inline static Identifier TimeQuantizeRefPosSec = "TIME_QUANTIZE_REF_POS_SECONDS";
 
 // Lyric state (persisted as a child ValueTree, not a property)
-inline static Identifier LyricsStateId = "LYRICS_STATE";
-inline static Identifier LyricItemId   = "LYRIC_ITEM";
-inline static Identifier LyricTextId   = "LYRIC_TEXT";
-inline static Identifier LyricStartId  = "LYRIC_START_TIME";
-inline static Identifier LyricEndId    = "LYRIC_END_TIME";
+inline static Identifier LyricsStateId        = "LYRICS_STATE";
+inline static Identifier LyricsSchemaVersionId = "LYRICS_SCHEMA_VERSION"; // int; 1=text/time, 2=+confidence
+inline static Identifier LyricItemId          = "LYRIC_ITEM";
+inline static Identifier LyricTextId          = "LYRIC_TEXT";
+inline static Identifier LyricStartId         = "LYRIC_START_TIME";
+inline static Identifier LyricEndId           = "LYRIC_END_TIME";
+inline static Identifier LyricConfidenceId    = "LYRIC_CONFIDENCE";
+inline static Identifier LyricNoSpeechProbId  = "LYRIC_NO_SPEECH_PROB";
 
 // To be set in this specific order
 const std::vector<std::pair<Identifier, var>> OrderedStatePropertiesWithDefault = {

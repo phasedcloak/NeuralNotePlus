@@ -18,6 +18,8 @@ public:
         std::string text;
         double startTime;
         double endTime;
+        float  confidence = 1.0f;    // avg token prob [0,1]; 1.0 for user-authored lyrics
+        float  noSpeechProb = 0.0f;  // whisper segment no-speech probability
     };
 
     LyricTranscriber();

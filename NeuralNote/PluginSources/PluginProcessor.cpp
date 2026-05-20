@@ -103,14 +103,17 @@ void NeuralNoteAudioProcessor::getStateInformation(MemoryBlock& destData)
 
     full_state_tree.appendChild(mValueTree, nullptr);
 
-    // LYRICS
+    // LYRICS (schema version 2: text, time, confidence, noSpeechProb)
     ValueTree lyrics_tree(NnId::LyricsStateId);
+    lyrics_tree.setProperty(NnId::LyricsSchemaVersionId, 2, nullptr);
     for (const auto& lyric : mTranscriptionManager->getLyrics())
     {
         ValueTree item(NnId::LyricItemId);
-        item.setProperty(NnId::LyricTextId,  juce::String(lyric.text), nullptr);
-        item.setProperty(NnId::LyricStartId, lyric.startTime,          nullptr);
-        item.setProperty(NnId::LyricEndId,   lyric.endTime,            nullptr);
+        item.setProperty(NnId::LyricTextId,         juce::String(lyric.text), nullptr);
+        item.setProperty(NnId::LyricStartId,         lyric.startTime,         nullptr);
+        item.setProperty(NnId::LyricEndId,           lyric.endTime,           nullptr);
+        item.setProperty(NnId::LyricConfidenceId,    lyric.confidence,        nullptr);
+        item.setProperty(NnId::LyricNoSpeechProbId,  lyric.noSpeechProb,      nullptr);
         lyrics_tree.appendChild(item, nullptr);
     }
     full_state_tree.appendChild(lyrics_tree, nullptr);
@@ -148,19 +151,27 @@ void NeuralNoteAudioProcessor::setStateInformation(const void* data, int sizeInB
             jassertfalse;
         }
 
-        // Restore lyrics (schema version 1)
+        // Restore lyrics
         auto lyrics_tree = full_state_tree.getChildWithName(NnId::LyricsStateId);
         if (lyrics_tree.isValid())
         {
+            const int schemaVer = static_cast<int>(
+                lyrics_tree.getProperty(NnId::LyricsSchemaVersionId, 1));
             std::vector<LyricTranscriber::LyricEvent> lyrics;
             lyrics.reserve(static_cast<size_t>(lyrics_tree.getNumChildren()));
             for (int i = 0; i < lyrics_tree.getNumChildren(); ++i)
             {
                 auto item = lyrics_tree.getChild(i);
                 LyricTranscriber::LyricEvent ev;
-                ev.text      = item.getProperty(NnId::LyricTextId).toString().toStdString();
-                ev.startTime = static_cast<double>(item.getProperty(NnId::LyricStartId));
-                ev.endTime   = static_cast<double>(item.getProperty(NnId::LyricEndId));
+                ev.text         = item.getProperty(NnId::LyricTextId).toString().toStdString();
+                ev.startTime    = static_cast<double>(item.getProperty(NnId::LyricStartId));
+                ev.endTime      = static_cast<double>(item.getProperty(NnId::LyricEndId));
+                ev.confidence   = schemaVer >= 2
+                                  ? static_cast<float>(item.getProperty(NnId::LyricConfidenceId,   1.0f))
+                                  : 1.0f;
+                ev.noSpeechProb = schemaVer >= 2
+                                  ? static_cast<float>(item.getProperty(NnId::LyricNoSpeechProbId, 0.0f))
+                                  : 0.0f;
                 lyrics.push_back(std::move(ev));
             }
             mTranscriptionManager->setLyrics(std::move(lyrics), true);

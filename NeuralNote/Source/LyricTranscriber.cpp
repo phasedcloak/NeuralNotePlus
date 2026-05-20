@@ -101,16 +101,34 @@ bool LyricTranscriber::transcribeAudio(const juce::AudioBuffer<float>& audioBuff
     const int nSegments = whisper_full_n_segments(mWhisperContext);
     result.reserve(nSegments);
 
+    const whisper_token eotToken = whisper_token_eot(mWhisperContext);
+
     for (int i = 0; i < nSegments; ++i)
     {
         const char*   text = whisper_full_get_segment_text(mWhisperContext, i);
         const int64_t t0   = whisper_full_get_segment_t0(mWhisperContext, i);
         const int64_t t1   = whisper_full_get_segment_t1(mWhisperContext, i);
 
+        // Average per-token probability (text tokens only, skip specials).
+        const int nTok = whisper_full_n_tokens(mWhisperContext, i);
+        double sumP = 0.0;
+        int    nText = 0;
+        for (int j = 0; j < nTok; ++j)
+        {
+            auto tok = whisper_full_get_token_data(mWhisperContext, i, j);
+            if (tok.id >= eotToken)
+                continue;
+            sumP += static_cast<double>(tok.p);
+            ++nText;
+        }
+        const float conf = (nText > 0) ? static_cast<float>(sumP / nText) : 1.0f;
+        const float nsp  = whisper_full_get_segment_no_speech_prob(mWhisperContext, i);
+
         // Whisper timestamps are in hundredths of a second.
         result.push_back({ std::string(text),
                            static_cast<double>(t0) / 100.0,
-                           static_cast<double>(t1) / 100.0 });
+                           static_cast<double>(t1) / 100.0,
+                           conf, nsp });
     }
 
     {

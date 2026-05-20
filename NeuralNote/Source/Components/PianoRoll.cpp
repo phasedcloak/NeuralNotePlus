@@ -404,8 +404,33 @@ void PianoRoll::_drawLyricLane(Graphics& g,
             g.setColour(juce::Colours::yellow.withAlpha(0.8f));
             g.drawRect(bounds, 1.0f);
         }
+        else if (lyrics[i].noSpeechProb > 0.5f)
+        {
+            // Dim red tint: model unsure this was speech at all
+            g.setColour(juce::Colours::red.withAlpha(lyrics[i].noSpeechProb * 0.25f));
+            g.fillRect(bounds);
+        }
 
-        g.setColour(selected ? juce::Colours::yellow : juce::Colours::white.withAlpha(0.9f));
+        // Text color: white at full confidence, orange at 0.5, red below — with opacity
+        juce::Colour textColour;
+        if (selected)
+        {
+            textColour = juce::Colours::yellow;
+        }
+        else
+        {
+            const float c = juce::jlimit(0.0f, 1.0f, lyrics[i].confidence);
+            if (c > 0.85f)
+                textColour = juce::Colours::white.withAlpha(0.55f + c * 0.45f);
+            else if (c > 0.55f)
+                textColour = juce::Colours::lightyellow.withAlpha(0.7f);
+            else if (c > 0.35f)
+                textColour = juce::Colours::orange.withAlpha(0.85f);
+            else
+                textColour = juce::Colours::orangered.withAlpha(0.9f);
+        }
+
+        g.setColour(textColour);
         g.drawText(juce::String(lyrics[i].text),
                    bounds.withTrimmedLeft(2.0f),
                    juce::Justification::centredLeft,

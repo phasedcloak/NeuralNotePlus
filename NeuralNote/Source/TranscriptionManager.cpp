@@ -377,7 +377,9 @@ void TranscriptionManager::updateLyricText(size_t index, const std::string& text
 
     auto before = mEditedLyrics;
     auto after  = mEditedLyrics;
-    after[index].text = text;
+    after[index].text         = text;
+    after[index].confidence   = 1.0f;  // user-authored — treated as full confidence
+    after[index].noSpeechProb = 0.0f;
 
     mUndoManager.perform(new LyricSnapshotAction(
         [this, after]() mutable { mEditedLyrics = after;  mLyricsUserEdited = true; _repaintPianoRoll(); },
