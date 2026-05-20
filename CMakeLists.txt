@@ -292,7 +292,7 @@ if(WIN32)
             $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData/features_model.onnx
-            $<TARGET_FILE_DIR:${BaseTargetName}_VST3>/Contents/x86_64-win
+            $<TARGET_FILE_DIR:${BaseTargetName}_VST3>
     )
 
     # Create Resources directory and moduleinfo.json
