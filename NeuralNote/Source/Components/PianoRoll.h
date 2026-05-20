@@ -105,6 +105,16 @@ private:
     bool   mDragMoved          = false;
 
     std::unique_ptr<juce::TextEditor> mLyricEditor;
+
+    // Segment play / loop (PR12)
+    struct SegmentTimer : public juce::Timer {
+        std::function<void()> onTick;
+        void timerCallback() override { if (onTick) onTick(); }
+    };
+    SegmentTimer mSegmentTimer;
+    double mSegmentPlayStartTime = 0.0;
+    double mSegmentPlayEndTime   = 0.0;
+    bool   mSegmentLooping       = false;
 };
 
 #endif // PianoRoll_h

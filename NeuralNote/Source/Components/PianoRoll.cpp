@@ -132,6 +132,23 @@ void PianoRoll::paint(Graphics& g)
             const auto lyrics = mProcessor->getTranscriptionManager()->getLyrics();
             _drawLyricLane(g, lyrics);
         }
+
+        // Segment play/loop overlay
+        if (mSegmentTimer.isTimerRunning())
+        {
+            const float x0 = _timeToPixel(static_cast<float>(mSegmentPlayStartTime));
+            const float x1 = _timeToPixel(static_cast<float>(mSegmentPlayEndTime));
+            const float h  = static_cast<float>(getHeight());
+            // Tinted fill over note area
+            g.setColour(mSegmentLooping ? juce::Colours::cyan.withAlpha(0.07f)
+                                        : juce::Colours::white.withAlpha(0.04f));
+            g.fillRect(x0, kLyricLaneHeight, x1 - x0, h - kLyricLaneHeight);
+            // Boundary lines
+            g.setColour(mSegmentLooping ? juce::Colours::cyan.withAlpha(0.55f)
+                                        : juce::Colours::white.withAlpha(0.35f));
+            g.drawVerticalLine(static_cast<int>(x0), kLyricLaneHeight, h);
+            g.drawVerticalLine(static_cast<int>(x1), kLyricLaneHeight, h);
+        }
     }
 }
 
@@ -167,6 +184,9 @@ void PianoRoll::mouseDown(const MouseEvent& event)
             juce::PopupMenu menu;
             if (hitIdx >= 0)
             {
+                menu.addItem(4, "Play this segment");
+                menu.addItem(5, "Loop this segment");
+                menu.addSeparator();
                 menu.addItem(1, "Edit text");
                 menu.addItem(2, "Delete");
             }
@@ -175,21 +195,30 @@ void PianoRoll::mouseDown(const MouseEvent& event)
                 menu.addItem(3, "Add lyric here");
             }
 
-            const float clickTime = _pixelToTime(static_cast<float>(event.x));
-            const int   hitCopy   = hitIdx;
-
-            menu.showMenuAsync(juce::PopupMenu::Options{}, [this, hitCopy, clickTime](int result)
+            const float  clickTime = _pixelToTime(static_cast<float>(event.x));
+            const int    hitCopy   = hitIdx;
+            double segStart = 0.0, segEnd = 0.0;
+            if (hitIdx >= 0)
             {
-                auto* tm = mProcessor->getTranscriptionManager();
+                segStart = lyrics[static_cast<size_t>(hitIdx)].startTime;
+                segEnd   = lyrics[static_cast<size_t>(hitIdx)].endTime;
+            }
+
+            menu.showMenuAsync(juce::PopupMenu::Options{}, [this, hitCopy, clickTime, segStart, segEnd](int result)
+            {
+                auto* tm     = mProcessor->getTranscriptionManager();
+                auto* player = mProcessor->getPlayer();
                 if (result == 1 && hitCopy >= 0)
                 {
                     _openLyricEditor(hitCopy);
                 }
                 else if (result == 2 && hitCopy >= 0)
                 {
+                    mSegmentTimer.stopTimer();
                     if (mSelectedLyricIdx == hitCopy)
                         mSelectedLyricIdx = -1;
                     tm->removeLyric(static_cast<size_t>(hitCopy));
+                    repaint();
                 }
                 else if (result == 3)
                 {
@@ -199,6 +228,43 @@ void PianoRoll::mouseDown(const MouseEvent& event)
                     for (int i = 0; i < static_cast<int>(updated.size()); ++i)
                         if (std::abs(updated[static_cast<size_t>(i)].startTime - clickTime) < 1e-9)
                             _openLyricEditor(i);
+                }
+                else if (result == 4 && hitCopy >= 0)
+                {
+                    // Play segment once then stop
+                    mSegmentLooping       = false;
+                    mSegmentPlayStartTime = segStart;
+                    mSegmentPlayEndTime   = std::max(segEnd, segStart + 0.1);
+                    player->setPlayheadPositionSeconds(segStart);
+                    player->setPlayingState(true);
+                    mSegmentTimer.stopTimer();
+                    mSegmentTimer.onTick = [this]() {
+                        auto* p = mProcessor->getPlayer();
+                        if (p->getPlayheadPositionSeconds() >= mSegmentPlayEndTime) {
+                            p->setPlayingState(false);
+                            mSegmentTimer.stopTimer();
+                            repaint();
+                        }
+                    };
+                    mSegmentTimer.startTimer(50);
+                    repaint();
+                }
+                else if (result == 5 && hitCopy >= 0)
+                {
+                    // Loop segment until user triggers something else
+                    mSegmentLooping       = true;
+                    mSegmentPlayStartTime = segStart;
+                    mSegmentPlayEndTime   = std::max(segEnd, segStart + 0.1);
+                    player->setPlayheadPositionSeconds(segStart);
+                    player->setPlayingState(true);
+                    mSegmentTimer.stopTimer();
+                    mSegmentTimer.onTick = [this]() {
+                        auto* p = mProcessor->getPlayer();
+                        if (p->getPlayheadPositionSeconds() >= mSegmentPlayEndTime)
+                            p->setPlayheadPositionSeconds(mSegmentPlayStartTime);
+                    };
+                    mSegmentTimer.startTimer(50);
+                    repaint();
                 }
             });
             return;
@@ -284,6 +350,14 @@ void PianoRoll::mouseDoubleClick(const MouseEvent& event)
 
 bool PianoRoll::keyPressed(const KeyPress& key)
 {
+    if (key == KeyPress::escapeKey && mSegmentTimer.isTimerRunning())
+    {
+        mProcessor->getPlayer()->setPlayingState(false);
+        mSegmentTimer.stopTimer();
+        repaint();
+        return true;
+    }
+
     if (key == KeyPress::deleteKey || key == KeyPress::backspaceKey)
     {
         if (mSelectedLyricIdx >= 0 && mEditingLyricIdx < 0)
