@@ -42,7 +42,7 @@ private:
         std::unique_ptr<juce::AudioFormatReader> reader;
     };
 
-    juce::SharedResourcePointer<juce::TimeSliceThread> mReadThread;
+    juce::TimeSliceThread mReadThread { "NeuralNote ARA read thread" };
     std::map<juce::ARAAudioSource*, PossiblyBufferedReader> mReaders;
 
     bool   mUseBufferedReader        = true;

@@ -6,7 +6,7 @@
 #define Features_h
 
 #include <cassert>
-#include "onnxruntime/core/session/onnxruntime_cxx_api.h"
+#include "onnxruntime_cxx_api.h"
 
 #include "BinaryData.h"
 #include "BasicPitchConstants.h"

@@ -39,7 +39,7 @@ void NeuralNoteARAPlaybackRenderer::prepareToPlay (double sampleRate,
     mUseBufferedReader      = (alwaysNonRealtime == AlwaysNonRealtime::no);
     mTempBuffer             = std::make_unique<juce::AudioBuffer<float>> (numChannels, maximumSamplesPerBlock);
 
-    mReadThread->startThread (juce::Thread::Priority::high);
+    mReadThread.startThread (juce::Thread::Priority::high);
 
     for (const auto* region : getPlaybackRegions())
     {
@@ -55,7 +55,7 @@ void NeuralNoteARAPlaybackRenderer::prepareToPlay (double sampleRate,
                                                   juce::roundToInt (2.0 * sampleRate));
                 mReaders.emplace (source,
                     PossiblyBufferedReader { std::make_unique<juce::BufferingAudioReader> (
-                        srcReader.release(), *mReadThread, readAhead) });
+                        srcReader.release(), mReadThread, readAhead) });
             }
             else
             {
