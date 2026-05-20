@@ -1,6 +1,9 @@
 #include "LyricTranscriber.h"
 #include "whisper.h"
 #include "AudioUtils.h"
+#include <algorithm>
+#include <cmath>
+#include <numeric>
 
 #ifndef NN_WHISPER_MODEL_EMBEDDED
 #define NN_WHISPER_MODEL_EMBEDDED 0
@@ -85,6 +88,8 @@ bool LyricTranscriber::transcribeAudio(const juce::AudioBuffer<float>& audioBuff
     std::vector<float> pcmf32(whisperBuffer.getReadPointer(0),
                               whisperBuffer.getReadPointer(0) + numSamples);
 
+    mCaptureSteps.clear();
+
     whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.print_progress   = false;
     params.print_special    = false;
@@ -93,6 +98,9 @@ bool LyricTranscriber::transcribeAudio(const juce::AudioBuffer<float>& audioBuff
     params.translate        = false;
     params.language         = "en";
     params.n_threads        = 4;
+
+    params.logits_filter_callback           = &LyricTranscriber::_logitsFilterCb;
+    params.logits_filter_callback_user_data = &mCaptureSteps;
 
     if (whisper_full(mWhisperContext, params, pcmf32.data(), numSamples) != 0)
         return false;
@@ -131,12 +139,121 @@ bool LyricTranscriber::transcribeAudio(const juce::AudioBuffer<float>& audioBuff
                            conf, nsp });
     }
 
+    // Map logits-filter captures onto segments as token alternatives.
+    _buildTokenAlternatives(result, mCaptureSteps);
+    mCaptureSteps.clear();
+
     {
         juce::SpinLock::ScopedLockType sl(mLyricsLock);
         mLyrics = std::move(result);
     }
 
     return true;
+}
+
+// static
+void LyricTranscriber::_logitsFilterCb(whisper_context* ctx,
+                                        whisper_state*,
+                                        const whisper_token_data*,
+                                        int,
+                                        float* logits,
+                                        void* userData)
+{
+    auto& steps = *static_cast<std::vector<StepCapture>*>(userData);
+    const int vocab = whisper_n_vocab(ctx);
+
+    // Softmax over logits (temperature already applied by whisper before callback).
+    float maxVal = *std::max_element(logits, logits + vocab);
+    float sum    = 0.0f;
+    std::vector<float> probs(static_cast<size_t>(vocab));
+    for (int i = 0; i < vocab; ++i) {
+        probs[static_cast<size_t>(i)] = std::exp(logits[i] - maxVal);
+        sum += probs[static_cast<size_t>(i)];
+    }
+    if (sum > 0.0f)
+        for (float& p : probs) p /= sum;
+
+    // Partial sort to find top-K.
+    const int K = kTopK;
+    const int actualK = std::min(K, vocab);
+    std::vector<int> idx(static_cast<size_t>(vocab));
+    std::iota(idx.begin(), idx.end(), 0);
+    std::partial_sort(idx.begin(), idx.begin() + actualK, idx.end(),
+                      [&](int a, int b) { return probs[static_cast<size_t>(a)] > probs[static_cast<size_t>(b)]; });
+
+    StepCapture step;
+    step.topK.reserve(static_cast<size_t>(actualK));
+    for (int k = 0; k < actualK; ++k)
+        step.topK.emplace_back(static_cast<whisper_token>(idx[static_cast<size_t>(k)]),
+                               probs[static_cast<size_t>(idx[static_cast<size_t>(k)])]);
+    steps.push_back(std::move(step));
+}
+
+void LyricTranscriber::_buildTokenAlternatives(std::vector<LyricEvent>& segs,
+                                                const std::vector<StepCapture>& steps) const
+{
+    if (steps.empty() || !mWhisperContext)
+        return;
+
+    const whisper_token eotToken = whisper_token_eot(mWhisperContext);
+    int stepOffset = 0;
+
+    for (auto& seg : segs)
+    {
+        const int segIdx = static_cast<int>(&seg - &segs[0]);
+        const int nTok   = whisper_full_n_tokens(mWhisperContext, segIdx);
+
+        for (int j = 0; j < nTok; ++j)
+        {
+            const auto tok = whisper_full_get_token_data(mWhisperContext, segIdx, j);
+
+            if (static_cast<int>(stepOffset) >= static_cast<int>(steps.size()))
+                break;
+
+            const auto& step = steps[static_cast<size_t>(stepOffset++)];
+
+            // Skip special tokens (timestamps, SOT, EOT, etc.).
+            if (tok.id >= eotToken)
+                continue;
+
+            const char* chosenStr = whisper_token_to_str(mWhisperContext, tok.id);
+            if (!chosenStr)
+                continue;
+
+            // Determine char offset of this token in seg.text.
+            // Rebuild text up to this token by concatenating preceding text tokens.
+            std::string prefix;
+            for (int k = 0; k < j; ++k) {
+                auto prevTok = whisper_full_get_token_data(mWhisperContext, segIdx, k);
+                if (prevTok.id >= eotToken) continue;
+                const char* s = whisper_token_to_str(mWhisperContext, prevTok.id);
+                if (s) prefix += s;
+            }
+
+            TokenCapture tc;
+            tc.charOffset = static_cast<int>(prefix.size());
+            tc.charLen    = static_cast<int>(std::strlen(chosenStr));
+            tc.prob       = tok.p;
+
+            // Alternatives: topK entries that are NOT the chosen token.
+            for (const auto& [altId, altProb] : step.topK)
+            {
+                if (altId == tok.id)
+                    continue;
+                if (altId >= eotToken)
+                    continue;
+                const char* altStr = whisper_token_to_str(mWhisperContext, altId);
+                if (!altStr || altStr[0] == '\0')
+                    continue;
+                if (static_cast<int>(tc.alts.size()) >= kTopK - 1)
+                    break;
+                tc.alts.push_back({ altId, altProb, std::string(altStr) });
+            }
+
+            if (!tc.alts.empty())
+                seg.tokens.push_back(std::move(tc));
+        }
+    }
 }
 
 std::vector<LyricTranscriber::LyricEvent> LyricTranscriber::getLyrics() const

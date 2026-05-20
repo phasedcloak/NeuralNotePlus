@@ -6,6 +6,8 @@
 #define PianoRoll_h
 
 #include <JuceHeader.h>
+#include <algorithm>
+#include <vector>
 
 #include "BasicPitchConstants.h"
 #include "Keyboard.h"

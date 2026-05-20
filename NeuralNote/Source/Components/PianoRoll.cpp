@@ -182,8 +182,51 @@ void PianoRoll::mouseDown(const MouseEvent& event)
         if (event.mods.isRightButtonDown())
         {
             juce::PopupMenu menu;
+
+            // altTexts[k] holds the full replacement string for menu item id 100+k.
+            std::vector<std::string> altTexts;
+
             if (hitIdx >= 0)
             {
+                // Build alternatives submenu from the most-uncertain token.
+                const auto& hitLyric = lyrics[static_cast<size_t>(hitIdx)];
+                if (!hitLyric.tokens.empty())
+                {
+                    auto worstIt = std::min_element(
+                        hitLyric.tokens.begin(), hitLyric.tokens.end(),
+                        [](const auto& a, const auto& b) { return a.prob < b.prob; });
+
+                    if (worstIt != hitLyric.tokens.end() && !worstIt->alts.empty())
+                    {
+                        juce::PopupMenu altSub;
+                        const std::string& orig = hitLyric.text;
+                        const int off = std::max(0, worstIt->charOffset);
+                        const int len = std::max(0, worstIt->charLen);
+                        const size_t uOff = static_cast<size_t>(off);
+                        const size_t uEnd = std::min(uOff + static_cast<size_t>(len), orig.size());
+
+                        const std::string chosenPiece = orig.substr(uOff, uEnd - uOff);
+                        altSub.addItem(-1,
+                            juce::String(chosenPiece) +
+                            juce::String::formatted("  (%.0f%%)", worstIt->prob * 100.0f),
+                            false, false);
+                        altSub.addSeparator();
+
+                        int altItemId = 100;
+                        for (const auto& alt : worstIt->alts)
+                        {
+                            const std::string altFull =
+                                orig.substr(0, uOff) + alt.text + orig.substr(uEnd);
+                            altTexts.push_back(altFull);
+                            altSub.addItem(altItemId++,
+                                juce::String(alt.text) +
+                                juce::String::formatted("  (%.0f%%)", alt.prob * 100.0f));
+                        }
+                        menu.addSubMenu("Alternatives", altSub);
+                        menu.addSeparator();
+                    }
+                }
+
                 menu.addItem(4, "Play this segment");
                 menu.addItem(5, "Loop this segment");
                 menu.addSeparator();
@@ -204,10 +247,20 @@ void PianoRoll::mouseDown(const MouseEvent& event)
                 segEnd   = lyrics[static_cast<size_t>(hitIdx)].endTime;
             }
 
-            menu.showMenuAsync(juce::PopupMenu::Options{}, [this, hitCopy, clickTime, segStart, segEnd](int result)
+            menu.showMenuAsync(juce::PopupMenu::Options{}, [this, hitCopy, clickTime, segStart, segEnd, altTexts](int result) mutable
             {
                 auto* tm     = mProcessor->getTranscriptionManager();
                 auto* player = mProcessor->getPlayer();
+
+                // Alternative substitution (items 100+)
+                if (result >= 100 && hitCopy >= 0)
+                {
+                    const size_t altIdx = static_cast<size_t>(result - 100);
+                    if (altIdx < altTexts.size())
+                        tm->updateLyricText(static_cast<size_t>(hitCopy), altTexts[altIdx]);
+                    return;
+                }
+
                 if (result == 1 && hitCopy >= 0)
                 {
                     _openLyricEditor(hitCopy);
