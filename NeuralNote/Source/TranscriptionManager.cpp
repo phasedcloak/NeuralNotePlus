@@ -69,11 +69,32 @@ void TranscriptionManager::timerCallback()
         _repaintPianoRoll();
     } else if (mShouldRepaintPianoRoll) {
         _repaintPianoRoll();
-    } else if (mShouldUpdateLyrics) {
+    } else if (mShouldUpdateLyrics && !mPendingLyricOverwriteDialog) {
         mShouldUpdateLyrics = false;
-        if (!mLyricsUserEdited)
+        if (!mLyricsUserEdited) {
             mEditedLyrics = mLyricTranscriber.getLyrics();
-        _repaintPianoRoll();
+            _repaintPianoRoll();
+        } else {
+            mPendingLyricOverwriteDialog = true;
+            int gen = ++mLyricDialogGeneration;
+            auto newLyrics = mLyricTranscriber.getLyrics();
+            NativeMessageBox::showYesNoBox(
+                MessageBoxIconType::QuestionIcon,
+                "Overwrite lyric edits?",
+                "New lyrics were transcribed. Overwrite your edits?",
+                nullptr,
+                ModalCallbackFunction::create([this, gen, newLyrics](int result) {
+                    if (gen != mLyricDialogGeneration)
+                        return; // cleared since dialog opened
+                    mPendingLyricOverwriteDialog = false;
+                    if (result == 1) {
+                        mEditedLyrics = newLyrics;
+                        mLyricsUserEdited = false;
+                        mUndoManager.clearUndoHistory();
+                        _repaintPianoRoll();
+                    }
+                }));
+        }
     }
 }
 
@@ -269,6 +290,8 @@ void TranscriptionManager::clear()
     mLyricTranscriber.clear();
     mEditedLyrics.clear();
     mLyricsUserEdited = false;
+    mPendingLyricOverwriteDialog = false;
+    ++mLyricDialogGeneration;
     mUndoManager.clearUndoHistory();
 }
 

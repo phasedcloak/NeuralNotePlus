@@ -13,7 +13,7 @@ Add ability to edit, drag, add, and delete lyric events directly on the piano ro
 | 4 — add / delete | ✅ Done |
 | 5 — persistence | ✅ Done |
 | 6 — undo / redo | ✅ Done |
-| 7 — re-transcription overwrite policy | ⏳ v1: auto-transcribe skips overwrite if user has edited; full dialog deferred |
+| 7 — re-transcription overwrite policy | ✅ Done — async Yes/No dialog; generation counter guards stale callbacks after clear() |
 
 ---
 

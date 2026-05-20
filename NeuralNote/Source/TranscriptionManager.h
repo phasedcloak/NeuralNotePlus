@@ -89,6 +89,8 @@ private:
     // Owned editable lyrics (message-thread only after init)
     std::vector<LyricTranscriber::LyricEvent> mEditedLyrics;
     bool mLyricsUserEdited = false;
+    bool mPendingLyricOverwriteDialog = false;
+    int mLyricDialogGeneration = 0;
     juce::UndoManager mUndoManager { 30 };
 };
 
