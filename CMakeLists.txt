@@ -10,7 +10,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS TRUE)
 set(CMAKE_POSITION_INDEPENDENT_CODE TRUE)
 
 # Minimum MacOS target, set globally
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.11" CACHE STRING "Minimum OS X deployment version" FORCE)
+set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version" FORCE)
 
 option(UniversalBinary "Build universal binary for mac" OFF)
 option(RTNeural_Release "When CMAKE_BUILD_TYPE=Debug, overwrite it to Release for RTNeural only" OFF)
@@ -156,24 +156,16 @@ juce_add_binary_data(bin_data SOURCES ${RESOURCES_FILES})
 # instead of disk. Kept in a separate target to avoid bloating BasicPitchCNN
 # (which only needs UI resources). Uses a dedicated namespace to avoid the
 # default BinaryData:: name colliding with bin_data.
-# NN_EMBED_WHISPER=OFF disables embedding (needed on low-RAM machines where
-# MSVC C1060 out-of-heap compiling the ~150MB BinaryData1.cpp).
-option(NN_EMBED_WHISPER "Embed ggml-base.bin whisper model at compile time" ON)
-set(WHISPER_MODEL_FILE "${CMAKE_CURRENT_LIST_DIR}/NeuralNote/Assets/models/ggml-base.bin")
-if (NN_EMBED_WHISPER AND EXISTS "${WHISPER_MODEL_FILE}")
-    juce_add_binary_data(whisper_bin_data NAMESPACE WhisperBinary SOURCES "${WHISPER_MODEL_FILE}")
-    set(NN_HAS_EMBEDDED_WHISPER_MODEL ON)
-    message(STATUS "Embedding whisper model from ${WHISPER_MODEL_FILE}")
+# ggml-large-v3-turbo.bin is ~1.6 GB — too large to embed at compile time.
+# Always load from disk at runtime; post-build steps copy it alongside the plugin.
+set(WHISPER_MODEL_FILE "${CMAKE_CURRENT_LIST_DIR}/NeuralNote/Assets/models/ggml-large-v3-turbo.bin")
+set(NN_HAS_EMBEDDED_WHISPER_MODEL OFF)
+set(NN_EMBED_WHISPER OFF CACHE BOOL "Embed whisper model (disabled: model is too large)" FORCE)
+if (EXISTS "${WHISPER_MODEL_FILE}")
+    message(STATUS "Whisper model found at ${WHISPER_MODEL_FILE} — will be copied to plugin outputs at build time")
 else ()
-    set(NN_HAS_EMBEDDED_WHISPER_MODEL OFF)
-    if (NOT NN_EMBED_WHISPER)
-        message(STATUS "Whisper model embedding disabled (NN_EMBED_WHISPER=OFF). "
-                       "LyricTranscriber will load from disk at runtime.")
-    else ()
-        message(WARNING "ggml-base.bin not found at ${WHISPER_MODEL_FILE}; "
-                        "LyricTranscriber will fall back to runtime file load. "
-                        "Run setup_dependencies.ps1 to enable embedded model.")
-    endif ()
+    message(WARNING "ggml-large-v3-turbo.bin not found at ${WHISPER_MODEL_FILE}. "
+                    "Run: ThirdParty/whisper.cpp/models/download-ggml-model.sh large-v3-turbo NeuralNote/Assets/models/")
 endif ()
 
 add_library(BasicPitchCNN STATIC ${CMAKE_CURRENT_LIST_DIR}/Lib/Model/BasicPitchCNN.cpp)
@@ -196,12 +188,20 @@ set(ONNXRUNTIME_LIB_DIR "${ONNXRUNTIME_ROOT}/lib")
 target_include_directories(${BaseTargetName} PRIVATE ${ONNXRUNTIME_INCLUDE_DIR})
 
 # Configure ONNX Runtime libraries
-add_library(onnxruntime SHARED IMPORTED)
-set_target_properties(onnxruntime PROPERTIES
-    IMPORTED_LOCATION "${ONNXRUNTIME_LIB_DIR}/onnxruntime.dll"
-    IMPORTED_IMPLIB "${ONNXRUNTIME_LIB_DIR}/onnxruntime.lib"
-    INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
-)
+if (APPLE)
+    add_library(onnxruntime STATIC IMPORTED)
+    set_target_properties(onnxruntime PROPERTIES
+        IMPORTED_LOCATION "${ONNXRUNTIME_LIB_DIR}/libonnxruntime.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+    )
+else ()
+    add_library(onnxruntime SHARED IMPORTED)
+    set_target_properties(onnxruntime PROPERTIES
+        IMPORTED_LOCATION "${ONNXRUNTIME_LIB_DIR}/onnxruntime.dll"
+        IMPORTED_IMPLIB "${ONNXRUNTIME_LIB_DIR}/onnxruntime.lib"
+        INTERFACE_INCLUDE_DIRECTORIES "${ONNXRUNTIME_INCLUDE_DIR}"
+    )
+endif ()
 
 # Whisper configuration
 set(WHISPER_ROOT "${CMAKE_CURRENT_LIST_DIR}/ThirdParty/whisper.cpp")
@@ -262,6 +262,22 @@ add_custom_command(TARGET ${BaseTargetName} POST_BUILD
     ${CMAKE_CURRENT_LIST_DIR}/Lib/ModelData
     $<TARGET_FILE_DIR:${BaseTargetName}>/models
 )
+
+# Symlink whisper model alongside plugin (loaded from disk at runtime).
+# Symlinking avoids copying 1.6 GB on every build.
+if (EXISTS "${WHISPER_MODEL_FILE}" AND APPLE)
+    add_custom_command(TARGET ${BaseTargetName} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E create_symlink
+            "${WHISPER_MODEL_FILE}"
+            $<TARGET_FILE_DIR:${BaseTargetName}>/models/ggml-large-v3-turbo.bin
+    )
+elseif (EXISTS "${WHISPER_MODEL_FILE}")
+    add_custom_command(TARGET ${BaseTargetName} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${WHISPER_MODEL_FILE}"
+            $<TARGET_FILE_DIR:${BaseTargetName}>/models/ggml-large-v3-turbo.bin
+    )
+endif ()
 
 # Copy dependencies to Standalone directory
 if(WIN32)

@@ -13,10 +13,12 @@ Features::Features()
     mSessionOptions.SetInterOpNumThreads(1);
     mSessionOptions.SetIntraOpNumThreads(1);
 
-    // Load the ONNX model
-    std::string modelPath = "features_model.onnx";
-    std::wstring wModelPath(modelPath.begin(), modelPath.end());
-    mSession = Ort::Session(mEnv, wModelPath.c_str(), mSessionOptions);
+    // Load model from embedded binary data (features_model.ort is compiled in via juce_add_binary_data)
+    mSession = Ort::Session(
+        mEnv,
+        BinaryData::features_model_ort,
+        static_cast<size_t>(BinaryData::features_model_ortSize),
+        mSessionOptions);
 }
 
 const float* Features::computeFeatures(float* inAudio, size_t inNumSamples, size_t& outNumFrames)

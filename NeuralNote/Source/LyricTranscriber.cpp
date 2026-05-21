@@ -9,8 +9,8 @@
 #if NN_WHISPER_MODEL_EMBEDDED
 namespace WhisperBinary
 {
-    extern const char* const ggmlbase_bin;
-    extern const int         ggmlbase_binSize;
+    extern const char* const ggml_large_v3_turbo_bin;
+    extern const int         ggml_large_v3_turbo_binSize;
 }
 #endif
 
@@ -34,10 +34,10 @@ bool LyricTranscriber::initialize()
     auto cparams = whisper_context_default_params();
 
 #if NN_WHISPER_MODEL_EMBEDDED
-    // PR5 §3.1: load directly from the embedded binary; no disk roundtrip.
+    // load directly from the embedded binary; no disk roundtrip.
     mWhisperContext = whisper_init_from_buffer_with_params(
-        const_cast<char*>(WhisperBinary::ggmlbase_bin),
-        static_cast<size_t>(WhisperBinary::ggmlbase_binSize),
+        const_cast<char*>(WhisperBinary::ggml_large_v3_turbo_bin),
+        static_cast<size_t>(WhisperBinary::ggml_large_v3_turbo_binSize),
         cparams);
     if (!mWhisperContext) {
         DBG("LyricTranscriber: whisper_init_from_buffer_with_params failed");
@@ -48,7 +48,7 @@ bool LyricTranscriber::initialize()
     auto modelFile = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
                          .getParentDirectory()
                          .getChildFile("models")
-                         .getChildFile("ggml-base.bin");
+                         .getChildFile("ggml-large-v3-turbo.bin");
 
     if (!modelFile.existsAsFile()) {
         DBG("LyricTranscriber: whisper model not found at " + modelFile.getFullPathName());

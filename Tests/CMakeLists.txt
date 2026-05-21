@@ -70,6 +70,52 @@ target_compile_definitions(${PROJECT_NAME}
 # Register with CTest so `ctest --output-on-failure` runs the suite.
 add_test(NAME UnitTests COMMAND ${PROJECT_NAME})
 
+# ---- E2E Driver: full WAV-in → MIDI-out pipeline test (macOS/Linux) ----
+if (NOT WIN32)
+    juce_add_console_app(E2EDriver PRODUCT_NAME "E2E Driver")
+    juce_generate_juce_header(E2EDriver)
+
+    file(GLOB_RECURSE E2E_LIB_SOURCES ${CMAKE_CURRENT_LIST_DIR}/../Lib/*.cpp)
+
+    target_sources(E2EDriver PRIVATE
+        e2e_driver.cpp
+        ${E2E_LIB_SOURCES}
+        ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/MidiFile/MidiFileWriter.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/LyricTranscriber.cpp
+    )
+
+    target_include_directories(E2EDriver PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/onnxruntime/include
+        ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/minimp3
+        ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/whisper.cpp/include
+        ${CMAKE_CURRENT_LIST_DIR}/../ThirdParty/whisper.cpp/ggml/include
+        ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source
+        ${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Source/MidiFile
+        ${CMAKE_CURRENT_LIST_DIR}/../Lib/DSP
+        ${CMAKE_CURRENT_LIST_DIR}/../Lib/Model
+        ${CMAKE_CURRENT_LIST_DIR}/../Lib/Utils
+        ${CMAKE_CURRENT_LIST_DIR}/../Lib/MidiPostProcessing
+    )
+
+    target_compile_definitions(E2EDriver PRIVATE
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        USE_TEST_NOTE_FRAME_TO_TIME=0
+        NEURALNOTE_ASSETS_DIR="${CMAKE_CURRENT_LIST_DIR}/../NeuralNote/Assets"
+    )
+
+    target_link_libraries(E2EDriver PRIVATE
+        juce::juce_audio_utils
+        juce::juce_dsp
+        onnxruntime
+        whisper
+        BasicPitchCNN
+        bin_data
+        PUBLIC
+        juce_recommended_config_flags
+        $<$<BOOL:${LTO}>:juce_recommended_lto_flags>)
+endif()
+
 # ---- ARA Host Driver: true ARA protocol test (loads built VST3 DLL) ----
 # Only built when the ARA SDK is present.  The DLL must already be compiled
 # (cmake --build .. --target NeuralNote_VST3) before running this target.
